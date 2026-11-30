@@ -38,6 +38,11 @@ export interface AuditList {
 
 export const entityTypes = ["Customer", "Member"] as const;
 
+// Who made the change, by name. An entry with no user was made by the Db runner.
+export function changedBy(entry: AuditEntry): string {
+  return entry.userName ?? "The system";
+}
+
 // What the audit page can filter by: the values GET /api/audit accepts, which says 400 to
 // anything else. The user filter's values are the tenant's members, so the page passes their
 // ids in. There's no sort to choose: the log is newest first.

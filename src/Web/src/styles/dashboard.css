@@ -1,0 +1,267 @@
+/* The dashboard home (pages/Dashboard.tsx): the number cards, the bar chart
+   (dashboard/BarChart.tsx), recent activity and the background job. Phone first: everything
+   in one column. From 36rem the cards sit two across. Colors are the tokens only, so light
+   and dark both work without a rule here. */
+
+/* The cards. One column on a phone; two across once two fit inside the content column. */
+.kpis {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-8);
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 36rem) {
+  .kpis {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.kpi {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.kpi-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+/* The number is the card: large, and in the text color, not a series color. Figures of equal
+   width, so a number doesn't shift when it changes. */
+.kpi-value {
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.kpi-unknown {
+  color: var(--muted);
+}
+
+.kpi-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* A link in a card is a tap target: give it the full 44 px of height (a line of text is 24). */
+.kpi-note a,
+.dashboard-more a,
+.dashboard-empty a {
+  display: inline-block;
+  padding: 0.625rem 0;
+}
+
+.dashboard-section {
+  margin-bottom: var(--space-8);
+}
+
+.dashboard-section h2 {
+  margin: 0 0 var(--space-3);
+  font-size: 1.25rem;
+}
+
+.dashboard-empty,
+.dashboard-failed {
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.dashboard-empty p,
+.dashboard-failed p {
+  margin: 0 0 var(--space-2);
+}
+
+.dashboard-empty p:last-child {
+  margin-bottom: 0;
+}
+
+/* The one panel a tenant with no customers gets. */
+.dashboard-start {
+  margin-bottom: var(--space-8);
+  background: var(--surface);
+}
+
+.dashboard-start h2 {
+  margin: 0 0 var(--space-2);
+  font-size: 1.25rem;
+}
+
+.dashboard-more {
+  margin: var(--space-2) 0 0;
+}
+
+/* The chart. The frame is as wide as the column and the SVG is drawn to fit it, so it never
+   scrolls sideways. */
+.chart {
+  margin: 0;
+}
+
+.chart-summary {
+  margin-bottom: var(--space-3);
+}
+
+.chart-frame {
+  height: 200px;
+  border-radius: var(--radius-sm);
+  /* Picking a day by touch shouldn't select text or flash the tap highlight. */
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chart-frame svg {
+  display: block;
+}
+
+/* One series, so one color: the accent, on the page background. */
+.chart-bar {
+  fill: var(--accent);
+}
+
+/* Grid lines stay quiet; the baseline is a little firmer. */
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.chart-baseline {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-label {
+  fill: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The day being read out: a band behind its bar. */
+.chart-picked {
+  fill: var(--accent-subtle);
+}
+
+.chart-slot {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.chart-readout {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+}
+
+.chart-readout-day {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.chart-zone {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+}
+
+.chart-table {
+  margin-top: var(--space-2);
+}
+
+.chart-table summary {
+  display: inline-block;
+  min-height: var(--target);
+  padding: var(--space-2) 0;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.chart-table table {
+  width: 100%;
+  max-width: 24rem;
+  border-collapse: collapse;
+}
+
+.chart-table th,
+.chart-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+  text-align: left;
+}
+
+.chart-table thead th {
+  color: var(--muted);
+}
+
+.chart-table .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The background job. */
+.job {
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.job h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.job-purpose {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+}
+
+/* Succeeded or failed, in words, with the health page's dot beside them: never color alone. */
+.job-status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0 0 var(--space-3);
+  font-weight: 600;
+}
+
+.job-ok .check-dot {
+  background: var(--ok);
+}
+
+.job-failed .check-dot {
+  background: var(--failed);
+}
+
+.job-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.job-facts dt {
+  color: var(--muted);
+}
+
+.job-facts dd {
+  margin: 0;
+}
+
+/* Name and value side by side once there's room. */
+@media (min-width: 36rem) {
+  .job-facts > div {
+    display: grid;
+    grid-template-columns: 12rem 1fr;
+    gap: var(--space-4);
+  }
+}

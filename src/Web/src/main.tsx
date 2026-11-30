@@ -16,6 +16,7 @@ import "./styles/grid.css";
 import "./styles/members.css";
 import "./styles/customers.css";
 import "./styles/audit.css";
+import "./styles/dashboard.css";
 
 const root = document.getElementById("root");
 if (!root) {
