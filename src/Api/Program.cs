@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using DashboardStarter.Api.Audit;
 using DashboardStarter.Api.Auth;
 using DashboardStarter.Api.Customers;
+using DashboardStarter.Api.Dashboard;
 using DashboardStarter.Api.Database;
 using DashboardStarter.Api.Demo;
 using DashboardStarter.Api.Email;
@@ -185,6 +186,7 @@ public static class Program
     builder.Services.AddSingleton<MemberStore>();
     builder.Services.AddSingleton<CustomerStore>();
     builder.Services.AddSingleton<AuditStore>();
+    builder.Services.AddSingleton<DashboardStore>();
 
     IConfigurationSection resetSection = builder.Configuration.GetSection(PasswordResetOptions.SectionName);
     PasswordResetOptions resetOptions = resetSection.Get<PasswordResetOptions>() ?? new PasswordResetOptions();

@@ -1,18 +1,18 @@
 import { useMemo } from "react";
-import { Link } from "react-router";
 import { ApiError } from "../api";
 import {
   auditListSpec,
   auditQuery,
+  changedBy,
   entityTypes,
   type AuditEntry,
 } from "../audit/audit";
 import { summary } from "../audit/changes";
+import { EntityLink, When } from "../audit/parts";
 import { useAudit } from "../audit/useAudit";
 import { Permissions, can } from "../auth/permissions";
 import { currentTenant } from "../auth/me";
 import { useMe } from "../auth/useMe";
-import { formatUtc, utcIso } from "../format";
 import { DataTable, FilterSelect, type GridColumn } from "../grid/Grid";
 import {
   defaultListState,
@@ -41,7 +41,7 @@ const columns: GridColumn<AuditEntry>[] = [
     key: "who",
     label: "Who",
     hideable: false,
-    cell: (entry) => who(entry),
+    cell: (entry) => changedBy(entry),
   },
   {
     key: "what",
@@ -218,44 +218,6 @@ function resultSummary(
     : `${first} to ${last} of ${total} ${entries}`;
 }
 
-function who(entry: AuditEntry): string {
-  return entry.userName ?? "The system";
-}
-
-// The full date and time, in the reader's own time zone, as text: nothing to hover.
-function When({ entry }: { entry: AuditEntry }) {
-  return (
-    <time dateTime={utcIso(entry.occurredAt)}>
-      {formatUtc(entry.occurredAt)}
-    </time>
-  );
-}
-
-// The thing the entry is about, as a link to it. A customer links to its page either way: for
-// a deleted one, that page shows it as deleted, with its history and Restore (to those who
-// may see it). A member links to the Members page, where roles and access are.
-function EntityLink({ entry }: { entry: AuditEntry }) {
-  if (entry.entityType === "Member") {
-    return (
-      <span className="audit-entity">
-        <Link to="/members">{entry.entityName ?? "A former member"}</Link>
-        <span className="audit-kind">Member</span>
-      </span>
-    );
-  }
-
-  return (
-    <span className="audit-entity">
-      <Link to={`/customers/${entry.entityId}`}>
-        {entry.entityName ?? `Customer ${entry.entityId}`}
-      </Link>
-      <span className="audit-kind">
-        {entry.entityDeleted ? "Customer, deleted" : "Customer"}
-      </span>
-    </span>
-  );
-}
-
 // On a phone: one card per entry, no table to scroll sideways.
 function AuditCards({ entries }: { entries: AuditEntry[] }) {
   return (
@@ -267,7 +229,7 @@ function AuditCards({ entries }: { entries: AuditEntry[] }) {
           </p>
           <p>{summary(entry.entityType, entry.action, entry.changes)}</p>
           <p className="audit-card-meta">
-            {who(entry)}, <When entry={entry} />
+            {changedBy(entry)}, <When entry={entry} />
           </p>
         </li>
       ))}

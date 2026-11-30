@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using DashboardStarter.Api.Database;
+using DashboardStarter.Api.Jobs;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
@@ -58,6 +60,9 @@ public sealed class SandboxCleanup
     new("dbo.PasswordResetTokens", "UserId"),
   ];
 
+  /// <summary>This job's name in dbo.BackgroundJobRuns (<see cref="JobRuns"/>).</summary>
+  public const string JobName = "DemoSandboxCleanup";
+
   // Only one instance cleans at a time: App Service can run several, and each runs the service.
   private const string LockName = "DemoSandboxCleanup";
 
@@ -76,60 +81,83 @@ public sealed class SandboxCleanup
 
     // A session-level app lock, held by this connection for the whole run. Another instance
     // asking at the same time gets a negative result at once (timeout 0) and skips its run.
+    // The same statement reads the database's clock: when this run started.
     await using SqlConnection lockConnection = await _connectionFactory.OpenAsync(cancellationToken);
     const string lockSql = """
       DECLARE @result int;
       EXEC @result = sys.sp_getapplock
         @Resource = @LockName, @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 0;
-      SELECT @result;
+      SELECT @result, SYSUTCDATETIME();
       """;
-    int lockResult = await lockConnection.ExecuteScalarAsync<int>(
+    (int lockResult, DateTime startedAt) = await lockConnection.QuerySingleAsync<(int, DateTime)>(
       new CommandDefinition(lockSql, new { LockName }, cancellationToken: cancellationToken));
     if (lockResult < 0)
     {
+      // Nothing is recorded either: the instance that holds the lock records the run.
       _logger.LogInformation("Demo cleanup skipped: another instance is running it.");
       return new CleanupResult(Ran: false, 0, 0, 0);
     }
 
+    // Filled in as the run goes, so a run that fails halfway still records what it removed.
+    CleanupSummary summary = new();
     try
     {
-      int rows = 0;
-      int tenants = 0;
-      foreach (int tenantId in await ExpiredIdsAsync(lockConnection, "dbo.Tenants", cancellationToken))
-      {
-        int? removed = await DeleteTenantAsync(tenantId, cancellationToken);
-        if (removed is not null)
-        {
-          tenants++;
-          rows += removed.Value;
-        }
-      }
+      await RemoveExpiredAsync(lockConnection, summary, cancellationToken);
 
-      int users = 0;
-      foreach (int userId in await ExpiredIdsAsync(lockConnection, "dbo.Users", cancellationToken))
-      {
-        int? removed = await DeleteUserAsync(userId, cancellationToken);
-        if (removed is not null)
-        {
-          users++;
-          rows += removed.Value;
-        }
-      }
-
-      // The dashboard home step can show background job status from here (last run, what it
-      // removed). For now, each run is a log line.
+      // The run's row in dbo.BackgroundJobRuns, which the dashboard home shows. Written here,
+      // by the instance that did the work, before the lock is released.
+      await JobRuns.RecordAsync(lockConnection, JobName, startedAt, summary, error: null, cancellationToken);
       _logger.LogInformation(
         "Demo cleanup removed {Tenants} tenant(s), {Users} user(s) and {Rows} other row(s) in {ElapsedMs} ms.",
-        tenants,
-        users,
-        rows,
+        summary.Tenants,
+        summary.Users,
+        summary.OtherRows,
         stopwatch.ElapsedMilliseconds);
-      return new CleanupResult(Ran: true, tenants, users, rows);
+      return new CleanupResult(Ran: true, summary.Tenants, summary.Users, summary.OtherRows);
+    }
+    catch (Exception exception) when (exception is not OperationCanceledException)
+    {
+      await RecordFailureAsync(lockConnection, startedAt, summary, exception);
+      throw;
     }
     finally
     {
       const string releaseSql = "EXEC sys.sp_releaseapplock @Resource = @LockName, @LockOwner = 'Session';";
       await lockConnection.ExecuteAsync(new CommandDefinition(releaseSql, new { LockName }, cancellationToken: CancellationToken.None));
+    }
+  }
+
+  private async Task RemoveExpiredAsync(SqlConnection lockConnection, CleanupSummary summary, CancellationToken cancellationToken)
+  {
+    foreach (int tenantId in await ExpiredIdsAsync(lockConnection, "dbo.Tenants", cancellationToken))
+    {
+      if (await DeleteTenantAsync(tenantId, summary, cancellationToken))
+      {
+        summary.Tenants++;
+      }
+    }
+
+    foreach (int userId in await ExpiredIdsAsync(lockConnection, "dbo.Users", cancellationToken))
+    {
+      if (await DeleteUserAsync(userId, summary, cancellationToken))
+      {
+        summary.Users++;
+      }
+    }
+  }
+
+  // A failed run is recorded too (Succeeded = 0), so the dashboard can say so. If the failure
+  // was the database itself, this can't be written either: then the log is the only record,
+  // and the run's own exception must still be the one that's thrown.
+  private async Task RecordFailureAsync(SqlConnection lockConnection, DateTime startedAt, CleanupSummary summary, Exception exception)
+  {
+    try
+    {
+      await JobRuns.RecordAsync(lockConnection, JobName, startedAt, summary, exception, CancellationToken.None);
+    }
+    catch (Exception recordError) when (recordError is SqlException or InvalidOperationException)
+    {
+      _logger.LogWarning(recordError, "Demo cleanup failed, and the failed run couldn't be recorded either.");
     }
   }
 
@@ -194,8 +222,8 @@ public sealed class SandboxCleanup
     return ids.ToList();
   }
 
-  /// <summary>Deletes one expired tenant and its rows. Returns how many rows it owned, or null if it's no longer expired.</summary>
-  private async Task<int?> DeleteTenantAsync(int tenantId, CancellationToken cancellationToken)
+  /// <summary>Deletes one expired tenant and its rows, counting them in the summary. False if it's no longer expired.</summary>
+  private async Task<bool> DeleteTenantAsync(int tenantId, CleanupSummary summary, CancellationToken cancellationToken)
   {
     await using SqlConnection connection = await _connectionFactory.OpenForTenantAsync(tenantId, cancellationToken);
     await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -210,22 +238,23 @@ public sealed class SandboxCleanup
       """;
     if (await connection.ExecuteScalarAsync<int>(Command(checkSql, tenantId, transaction, cancellationToken)) == 0)
     {
-      return null;
+      return false;
     }
 
-    int rows = 0;
+    Dictionary<string, int> removed = new();
     foreach (OwnedRows owned in TenantRows)
     {
-      rows += await connection.ExecuteAsync(Command(owned.DeleteSql, tenantId, transaction, cancellationToken));
+      removed[owned.Table] = await connection.ExecuteAsync(Command(owned.DeleteSql, tenantId, transaction, cancellationToken));
     }
 
     await connection.ExecuteAsync(Command("DELETE FROM dbo.Tenants WHERE Id = @Id;", tenantId, transaction, cancellationToken));
     await transaction.CommitAsync(cancellationToken);
-    return rows;
+    summary.Add(removed);
+    return true;
   }
 
-  /// <summary>Deletes one expired user and its rows. Returns how many rows it owned, or null if it was kept.</summary>
-  private async Task<int?> DeleteUserAsync(int userId, CancellationToken cancellationToken)
+  /// <summary>Deletes one expired user and its rows, counting them in the summary. False if it was kept.</summary>
+  private async Task<bool> DeleteUserAsync(int userId, CleanupSummary summary, CancellationToken cancellationToken)
   {
     await using SqlConnection connection = await _connectionFactory.OpenAsync(cancellationToken);
     await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -242,7 +271,7 @@ public sealed class SandboxCleanup
       Command(checkSql, userId, transaction, cancellationToken));
     if (state is not { IsExpired: true })
     {
-      return null;
+      return false;
     }
 
     // Its sandbox tenants went first. A membership left over is in a tenant that isn't expired,
@@ -250,18 +279,19 @@ public sealed class SandboxCleanup
     if (state.HasMemberships)
     {
       _logger.LogWarning("Demo cleanup kept expired demo user {UserId}: they still belong to a tenant that isn't being removed.", userId);
-      return null;
+      return false;
     }
 
-    int rows = 0;
+    Dictionary<string, int> removed = new();
     foreach (OwnedRows owned in UserRows)
     {
-      rows += await connection.ExecuteAsync(Command(owned.DeleteSql, userId, transaction, cancellationToken));
+      removed[owned.Table] = await connection.ExecuteAsync(Command(owned.DeleteSql, userId, transaction, cancellationToken));
     }
 
     await connection.ExecuteAsync(Command("DELETE FROM dbo.Users WHERE Id = @Id;", userId, transaction, cancellationToken));
     await transaction.CommitAsync(cancellationToken);
-    return rows;
+    summary.Add(removed);
+    return true;
   }
 
   private static CommandDefinition Command(string sql, int id, SqlTransaction transaction, CancellationToken cancellationToken)
@@ -285,3 +315,32 @@ internal sealed record ExpiredUserState(bool IsExpired, bool HasMemberships);
 
 /// <param name="Ran">False when another instance held the lock, so this run did nothing.</param>
 public sealed record CleanupResult(bool Ran, int Tenants, int Users, int Rows);
+
+/// <summary>
+/// What one run removed: the Summary column of its row in dbo.BackgroundJobRuns, as JSON
+/// ({"tenants":2,"users":10,"rows":{"dbo.Customers":116}}). Counts only, never an id or a name:
+/// every signed-in user's dashboard shows these numbers.
+/// </summary>
+public sealed class CleanupSummary
+{
+  /// <summary>Demo tenants removed. A sandbox is two of them (<see cref="SandboxDefinition.Tenants"/>).</summary>
+  public int Tenants { get; set; }
+
+  /// <summary>Demo users removed: visitors and their sample members.</summary>
+  public int Users { get; set; }
+
+  /// <summary>The rows those tenants and users owned, by table.</summary>
+  public Dictionary<string, int> Rows { get; set; } = new();
+
+  [JsonIgnore]
+  public int OtherRows => Rows.Values.Sum();
+
+  /// <summary>Adds one committed delete's counts. Called after the commit, so a rolled-back delete isn't counted.</summary>
+  public void Add(Dictionary<string, int> removed)
+  {
+    foreach ((string table, int count) in removed)
+    {
+      Rows[table] = Rows.GetValueOrDefault(table) + count;
+    }
+  }
+}
