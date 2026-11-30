@@ -94,26 +94,54 @@ public sealed class CustomerStore
   /// One page of live customers (or of deleted ones, when the query asks for those), in the
   /// query's sort, then by id in the same direction so rows that tie keep one order across pages.
   /// </summary>
+  /// <remarks>
+  /// <para>
+  /// <b>The page is found in two steps: its ids first, then its rows.</b> The obvious query,
+  /// SELECT the columns ... ORDER BY ... OFFSET, makes SQL Server fetch every row it skips from
+  /// the table before throwing it away, because the columns it returns aren't all in the index
+  /// it's walking: page 400 by name read 30,880 pages, and the last page of 100,000 customers
+  /// 293,022. Here the inner query returns only ids, which every sort's index has, so skipping
+  /// 10,000 rows is a walk along one index. The outer query then fetches the 25 rows that are
+  /// on the page: 321 and 2,151 page reads for the same two pages.
+  /// </para>
+  /// <para>
+  /// Each sort has an index in its order, led by TenantId and filtered to live rows
+  /// (sql/migrations 0013, 0015, 0023), so no page sorts the tenant's rows. A status filter is
+  /// answered from the same index (they include Status). A search under a sort other than name
+  /// still looks rows up to test them: those indexes don't hold the name and email.
+  /// </para>
+  /// </remarks>
   public async Task<CustomerListResponse> ListAsync(int tenantId, CustomerListQuery query, CancellationToken cancellationToken)
   {
     // Every piece below is a constant from this class: the WHERE pieces above, a column from
     // SortColumns, ASC or DESC. Values (the tenant, the search, the status, the page) are
     // parameters.
-    string where = (query.Deleted ? DeletedRows : LiveRows)
+    string rows = query.Deleted ? DeletedRows : LiveRows;
+    string where = rows
       + (query.Search is null ? "" : SearchMatches)
       + (query.Status is null ? "" : StatusMatches);
     string column = SortColumns[query.Sort];
     string direction = query.Descending ? "DESC" : "ASC";
+
+    // The outer query says the tenant and DeletedAt again, like every query on this table,
+    // though the ids can only be ones the inner query just found.
     string sql = $"""
       SELECT COUNT(*)
       FROM dbo.Customers AS c
       {where};
 
+      WITH page AS (
+        SELECT c.Id
+        FROM dbo.Customers AS c
+        {where}
+        ORDER BY {column} {direction}, c.Id {direction}
+        OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY
+      )
       SELECT c.Id, c.Name, c.Email, c.Phone, c.Status, c.CreatedAt, c.UpdatedAt, c.DeletedAt
-      FROM dbo.Customers AS c
-      {where}
-      ORDER BY {column} {direction}, c.Id {direction}
-      OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+      FROM page
+      INNER JOIN dbo.Customers AS c ON c.Id = page.Id
+      {rows}
+      ORDER BY {column} {direction}, c.Id {direction};
       """;
 
     object parameters = new

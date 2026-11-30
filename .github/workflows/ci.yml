@@ -97,7 +97,7 @@ jobs:
           }
           found=$(missing)
           if [ -n "$found" ]; then echo "Filtered to live rows without DeletedAt in the index: $found"; exit 1; fi
-          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.Customers') AND filter_definition = N'([DeletedAt] IS NULL)';")" = 4 ]
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.Customers') AND filter_definition = N'([DeletedAt] IS NULL)';")" = 5 ]
           $sqlcmd -Q "CREATE INDEX IX_Probe_Live ON dbo.Customers (TenantId, Phone) WHERE DeletedAt IS NULL;"
           found=$(missing)
           $sqlcmd -Q "DROP INDEX IX_Probe_Live ON dbo.Customers;"
@@ -829,8 +829,8 @@ jobs:
       # the new schema, as it has to during a deploy: its cleanup still runs, and records nothing
       # (it doesn't know the new table). Then this build's API, with the same session: the
       # dashboard reads the old sandbox (its sample customers are all exactly 30 days old, as
-      # step 12 made them, so only the two added today are in the chart), the four rebuilt
-      # indexes are the ones with DeletedAt in them (0021, 0022), and cleanup removes the sandbox
+      # step 12 made them, so only the two added today are in the chart), the five live-row
+      # indexes all have DeletedAt in them (0021, 0022, 0023), and cleanup removes the sandbox
       # and records the run. Its own database.
       - name: Upgrade from step 12 (the dashboard home arrives)
         env:
@@ -860,7 +860,7 @@ jobs:
           [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes AS i
             JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
             JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-            WHERE i.object_id = OBJECT_ID(N'dbo.Customers') AND i.filter_definition = N'([DeletedAt] IS NULL)' AND c.name = N'DeletedAt' AND ic.is_included_column = 1;")" = 4 ]
+            WHERE i.object_id = OBJECT_ID(N'dbo.Customers') AND i.filter_definition = N'([DeletedAt] IS NULL)' AND c.name = N'DeletedAt' AND ic.is_included_column = 1;")" = 5 ]
           # The seed's new script, on a database step 12 seeded: the sample tenants get their customers.
           dotnet run --no-build --configuration Release --project src/Db -- seed
           [ "$($sqlcmd -Q "SET NOCOUNT ON; EXEC sp_set_session_context @key = N'TenantId', @value = 1; SELECT COUNT(*) FROM dbo.Customers;")" = 12 ]
