@@ -10,7 +10,7 @@
 --    hold with a status filter on, the sort's index has to know each row's status, or SQL
 --    Server goes back to the table for every row it passes to check it. So the Email, Updated
 --    and Created indexes get Status as an included column. (The Name index has had it since
---    0013.) Page 400 by Updated with a status filter: 851 page reads without it, 130 with it.
+--    0013.) Page 400 by Updated with a status filter: 851 page reads without it, 132 with it.
 --
 -- All four are filtered to live rows and include DeletedAt, for the reason in 0021 and 0022.
 -- The three rebuilt ones keep their names, keys and filters, so code from before this

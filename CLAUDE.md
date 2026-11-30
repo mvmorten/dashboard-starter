@@ -86,6 +86,7 @@ Enforced by `.editorconfig`, ESLint, and Prettier where possible.
 - **A data migration on a tenant-owned table starts with the line `-- for-each-tenant`**: the runner runs it once per tenant with that tenant in `SESSION_CONTEXT`, in one transaction. Without it, RLS shows the migration no rows and it silently changes nothing. Keep schema changes in a separate migration before it, and filter by `CAST(SESSION_CONTEXT(N'TenantId') AS int)`.
 - **SQL in C#:** raw string literals (`"""`), **parameters only**. Never build SQL with `$` interpolation or concatenation of values. Dynamic pieces (sort column, direction) come only from a fixed allow-list in code.
 - **Every index filtered to live rows includes `DeletedAt`** (`INCLUDE (DeletedAt)` on an index `WHERE DeletedAt IS NULL`). Without it SQL Server goes back to the table for every row, or scans the whole table (migrations 0021 and 0022 have the numbers). CI fails on one that leaves it out.
+- **A paged list finds the page's ids first, then its rows** (`CustomerStore.ListAsync`): the inner query returns only ids, in an order an index has, with `OFFSET`; the outer one fetches those rows. `SELECT` the columns with `OFFSET` looks up every skipped row in the table. A new sort gets an index in its order (led by `TenantId`, filtered to live rows, `DeletedAt` and any filter column included).
 - **Stored procedures** only where they clearly help (set-based batch work, heavy reporting, a permission boundary like `dbo.DeleteDemoTenantAuditLog`). Default is inline SQL.
 
 ### Dashboard and background jobs

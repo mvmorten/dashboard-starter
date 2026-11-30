@@ -829,8 +829,8 @@ jobs:
       # the new schema, as it has to during a deploy: its cleanup still runs, and records nothing
       # (it doesn't know the new table). Then this build's API, with the same session: the
       # dashboard reads the old sandbox (its sample customers are all exactly 30 days old, as
-      # step 12 made them, so only the two added today are in the chart), the four rebuilt
-      # indexes are the ones with DeletedAt in them (0021, 0022), and cleanup removes the sandbox
+      # step 12 made them, so only the two added today are in the chart), the five live-row
+      # indexes all have DeletedAt in them (0021, 0022, 0023), and cleanup removes the sandbox
       # and records the run. Its own database.
       - name: Upgrade from step 12 (the dashboard home arrives)
         env:
