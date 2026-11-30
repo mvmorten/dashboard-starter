@@ -105,6 +105,18 @@ jobs:
           echo "$output" | grep -q "unchanged password"
           $sqlcmd -Q "$query" | diff local-account.txt -
 
+      # seed also adds sample customers to the two sample tenants (sql/seed/0002_sample_customers.sql),
+      # so the dashboard home isn't empty on a first run: once, however often seed runs. Each
+      # tenant is counted in its own context, because Row-Level Security applies to the admin too.
+      # The three numbers: customers, customers with a CreatedBy (none: no person added them),
+      # and customers added in the last 30 days.
+      - name: Seed added the sample customers once
+        run: |
+          sqlcmd="docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -h -1 -W -d DashboardStarter -U sa -P LocalDevOnly!ChangeMe1"
+          count() { $sqlcmd -Q "SET NOCOUNT ON; DECLARE @t int = (SELECT Id FROM dbo.Tenants WHERE Name = N'$1'); EXEC sp_set_session_context @key = N'TenantId', @value = @t; SELECT CONCAT(COUNT(*), ' ', COUNT(CreatedBy), ' ', SUM(CASE WHEN CreatedAt > DATEADD(day, -29, SYSUTCDATETIME()) THEN 1 ELSE 0 END)) FROM dbo.Customers;"; }
+          [ "$(count 'Acme Corporation')" = "12 0 8" ]
+          [ "$(count 'Globex Industries')" = "10 0 6" ]
+
       # Accounts for the sign-in checks below. Passwords go in on standard input, never as
       # arguments. weak@example.com is hashed with weaker settings on purpose, so signing in
       # can prove the API rehashes it.
@@ -360,6 +372,66 @@ jobs:
           bash .github/scripts/sandbox-checks.sh || { cat api-sandbox.log; exit 1; }
           grep -q 'Demo cleanup skipped: another instance is running it.' api-sandbox.log
           kill $pid
+
+      # The dashboard home (step 13): the counts and the chart for a new sandbox, deleted customers
+      # left out, days in the viewer's time zone, each role getting exactly its sections (403, not
+      # an emptier answer), tenants kept apart, and the cleanup job's runs in BackgroundJobRuns:
+      # one row per run with what it removed, none for a run skipped at the lock, Succeeded = 0
+      # with no message for a failed one, and never more than the newest 100.
+      # Uses the customer check users. The only API running, so every run recorded is its own.
+      - name: Dashboard checks
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+          Auth__SessionCheckSeconds: "2"
+          Demo__CleanupInterval: "00:00:02"
+          Demo__SandboxPermitLimit: "100"
+          BASE: http://localhost:5094
+          SQLCMD: docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -I -h -1 -W -d DashboardStarter -U sa -P LocalDevOnly!ChangeMe1
+        run: |
+          dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5094 > api-dashboard.log 2>&1 &
+          pid=$!
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:5094/api/health -o /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          bash .github/scripts/dashboard-checks.sh || { cat api-dashboard.log; exit 1; }
+          grep -q 'Demo cleanup skipped: another instance is running it.' api-dashboard.log
+          grep -q 'Demo cleanup failed.' api-dashboard.log
+          kill $pid
+
+      # With sandboxes off (a fork's default) there is no background job: the dashboard's list of
+      # jobs is empty, for an admin too, and nothing is written to BackgroundJobRuns.
+      - name: Sandboxes off means no job status and no job runs
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+          Demo__SandboxesEnabled: "false"
+          Demo__CleanupInterval: "00:00:02"
+          BASE: http://localhost:5095
+        run: |
+          sqlcmd="docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -h -1 -W -d DashboardStarter -U sa -P LocalDevOnly!ChangeMe1"
+          runs() { $sqlcmd -Q "SET NOCOUNT ON; SELECT CONCAT(COUNT(*), ' ', MAX(Id)) FROM dbo.BackgroundJobRuns;"; }
+          before=$(runs)
+          dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5095 > api-jobs-off.log 2>&1 &
+          pid=$!
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:5095/api/health -o /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          source .github/scripts/lib.sh
+          expect "$(sign_in "$work/admin" cadmin@example.com a-long-enough-password)" 200
+          expect "$(status "$work/admin" "$BASE/api/dashboard/jobs")" 200
+          expect "$(cat "$body")" '{"jobs":[]}'
+          expect "$(status "$work/admin" "$BASE/api/dashboard/customers")" 200
+          expect "$(status "$work/admin" "$BASE/api/dashboard/activity")" 200
+          sleep 6
+          kill $pid
+          cat api-jobs-off.log
+          [ "$(runs)" = "$before" ]
+          if grep -q 'Demo cleanup' api-jobs-off.log; then echo "The cleanup service ran with sandboxes off."; exit 1; fi
 
       # The limits on the anonymous endpoint: a cap on active sandboxes (set here to one more than
       # exist now) and a rate limit per client address (3 here). The rate limiter counts every
@@ -722,6 +794,79 @@ jobs:
           [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.Tenants WHERE Id = $old_tenant;")" = 0 ]
           [ "$($sqlcmd -Q "SET NOCOUNT ON; EXEC sp_set_session_context @key = N'TenantId', @value = $old_tenant; SELECT COUNT(*) FROM dbo.AuditLog;")" = 0 ]
           if grep -q 'Demo cleanup failed' api-upgrade11.log; then echo "Cleanup failed."; exit 1; fi
+
+      # A database made by step 12's own code (pinned to the v0.12 commit), with a visitor in a
+      # sandbox who has added a customer, migrated by this build. Step 12's API keeps working on
+      # the new schema, as it has to during a deploy: its cleanup still runs, and records nothing
+      # (it doesn't know the new table). Then this build's API, with the same session: the
+      # dashboard reads the old sandbox (its sample customers are all exactly 30 days old, as
+      # step 12 made them, so only the two added today are in the chart), the rebuilt index is
+      # the one with DeletedAt in it, and cleanup removes the sandbox and records the run. Its
+      # own database.
+      - name: Upgrade from step 12 (the dashboard home arrives)
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=UpgradeStep12;User Id=sa;Password=LocalDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+          DOTNET_ENVIRONMENT: Development
+          Demo__CleanupInterval: "00:00:02"
+          Auth__SessionCheckSeconds: "2"
+        run: |
+          sqlcmd="docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -I -h -1 -W -d UpgradeStep12 -U sa -P LocalDevOnly!ChangeMe1"
+          wait_for() { for attempt in $(seq 1 60); do curl -sf "$1/api/health" -o /dev/null && return 0; sleep 1; done; return 1; }
+          step12=01d442a76dd6efa54b10a38fc35d5f9de03a83f2
+          git fetch --no-tags --depth 1 origin "$step12"
+          git worktree add ../step12 "$step12"
+          (cd ../step12 && dotnet build src/Api --configuration Release && \
+            dotnet run --no-build --configuration Release --project src/Db -- migrate && \
+            dotnet run --no-build --configuration Release --project src/Db -- seed)
+          (cd ../step12 && dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5096) > api-step12.log 2>&1 &
+          wait_for http://localhost:5096
+          source .github/scripts/lib.sh
+          BASE=http://localhost:5096
+          expect "$(start_demo "$work/old")" 204
+          expect "$(post "$work/old" /api/customers '{"name":"Made by step 12","status":"Active"}')" 201
+
+          dotnet run --no-build --configuration Release --project src/Db -- migrate
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.tables WHERE name = N'BackgroundJobRuns';")" = 1 ]
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes WHERE name = N'IX_AuditLog_TenantId_OccurredAt';")" = 1 ]
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes AS i
+            JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE i.name = N'IX_Customers_TenantId_CreatedAt' AND i.has_filter = 1 AND c.name = N'DeletedAt' AND ic.is_included_column = 1;")" = 1 ]
+          # The seed's new script, on a database step 12 seeded: the sample tenants get their customers.
+          dotnet run --no-build --configuration Release --project src/Db -- seed
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; EXEC sp_set_session_context @key = N'TenantId', @value = 1; SELECT COUNT(*) FROM dbo.Customers;")" = 12 ]
+          echo "Step 12's API on the new schema:"
+          expect "$(status "$work/old" "$BASE/api/customers")" 200
+          expect "$(jq -r .total "$body")" 31
+          expect "$(post "$work/old" /api/customers '{"name":"Made by step 12 after the migration","status":"Active"}')" 201
+          sleep 5
+          if grep -q 'Demo cleanup failed' api-step12.log; then cat api-step12.log; echo "Step 12's cleanup failed on the new schema."; exit 1; fi
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.BackgroundJobRuns;")" = 0 ]
+          pkill -f 'localhost:5096' || true
+
+          dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5097 > api-upgrade12.log 2>&1 &
+          pid=$!
+          wait_for http://localhost:5097 || { cat api-upgrade12.log; exit 1; }
+          BASE=http://localhost:5097
+          echo "The step 12 sandbox, in this build:"
+          expect "$(status "$work/old" "$BASE/api/auth/me")" 200
+          old_tenant=$(jq -r .currentTenantId "$body")
+          expect "$(status "$work/old" "$BASE/api/dashboard/customers?timeZone=UTC")" 200
+          expect "$(jq -r '[.total, .addedLast30Days, .days[29].added, (.days | length)] | join(",")' "$body")" "32,2,2,30"
+          expect "$(status "$work/old" "$BASE/api/dashboard/activity")" 200
+          expect "$(jq -r '[.changesLast7Days, (.recent | length), .recent[0].entityName] | join(",")' "$body")" "8,8,Made by step 12 after the migration"
+          expect "$(status "$work/old" "$BASE/api/dashboard/jobs")" 200
+          expect "$(jq -r '[.jobs[0].name, .jobs[0].lastRun.succeeded] | join(",")' "$body")" "DemoSandboxCleanup,true"
+          expect "$(post "$work/old" /api/auth/sign-out)" 204
+          for attempt in $(seq 1 30); do
+            if [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.Tenants WHERE Id = $old_tenant;")" = 0 ]; then break; fi
+            sleep 1
+          done
+          kill $pid
+          cat api-upgrade12.log
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.Tenants WHERE Id = $old_tenant;")" = 0 ]
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.BackgroundJobRuns WHERE Succeeded = 1 AND JSON_VALUE(Summary, '\$.tenants') = 2 AND JSON_VALUE(Summary, '\$.users') = 5;")" = 1 ]
+          if grep -q 'Demo cleanup failed' api-upgrade12.log; then echo "Cleanup failed."; exit 1; fi
 
       # Data migrations on a tenant-owned table, on the database from the step 8 upgrade (it has
       # real tenants and a demo sandbox). Written the obvious way, a data step sees no rows (no tenant

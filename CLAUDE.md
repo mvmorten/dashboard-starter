@@ -85,7 +85,15 @@ Enforced by `.editorconfig`, ESLint, and Prettier where possible.
 - **No RLS exemption for any login**, the admin included. Work outside a request sets the tenant itself (`TenantSession` in `src/Db/Tenants`, `SqlConnectionFactory.OpenForTenantAsync`).
 - **A data migration on a tenant-owned table starts with the line `-- for-each-tenant`**: the runner runs it once per tenant with that tenant in `SESSION_CONTEXT`, in one transaction. Without it, RLS shows the migration no rows and it silently changes nothing. Keep schema changes in a separate migration before it, and filter by `CAST(SESSION_CONTEXT(N'TenantId') AS int)`.
 - **SQL in C#:** raw string literals (`"""`), **parameters only**. Never build SQL with `$` interpolation or concatenation of values. Dynamic pieces (sort column, direction) come only from a fixed allow-list in code.
+- **A filtered index that a count or a range reads includes its filter column** (`INCLUDE (DeletedAt)` on an index `WHERE DeletedAt IS NULL`). Without it SQL Server goes back to the table for every row, or scans the whole table (migration 0021 has the numbers).
 - **Stored procedures** only where they clearly help (set-based batch work, heavy reporting, a permission boundary like `dbo.DeleteDemoTenantAuditLog`). Default is inline SQL.
+
+### Dashboard and background jobs
+
+- The dashboard home reads from `src/Api/Dashboard`: one endpoint per permission (`customers`, `activity`, `jobs`), each with its own `[Authorize(Policy = ...)]`. A new section that needs another permission gets its own endpoint; never return a section conditionally from a shared one.
+- Chart days are the viewer's calendar days: the zone comes in as `?timeZone=`, is checked by `DayBuckets.FindZone`, and reaches SQL only as UTC start and end times. No `AT TIME ZONE` on a column.
+- **Every run of a background job is recorded** with `JobRuns.RecordAsync` (`src/Api/Jobs`): once on success, once in the `catch`, by the instance that held the lock; a skipped run records nothing. The summary is counts only (no ids, names or emails), and `Error` is the exception type and SQL error number, never a message. The API never returns `Error`.
+- `BackgroundJobRuns` is global and stays that way: no `TenantId`, no foreign key to `Users` or `Tenants`. A job with per-tenant results gets a tenant-owned table instead.
 
 ### `/sql` folder
 
