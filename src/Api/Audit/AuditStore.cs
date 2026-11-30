@@ -53,7 +53,9 @@ public sealed class AuditStore
   }
 
   /// <summary>One page of entries, newest first. By Id, which only goes up: the order is the order things happened in.</summary>
-  public async Task<AuditListResponse> ListAsync(int tenantId, AuditQuery query, CancellationToken cancellationToken)
+  /// <param name="pageSize">25 everywhere but the dashboard home, which shows the first few.</param>
+  public async Task<AuditListResponse> ListAsync(
+    int tenantId, AuditQuery query, CancellationToken cancellationToken, int pageSize = PageSize)
   {
     string where = TenantRows
       + (query.EntityType is null ? "" : EntityTypeMatches)
@@ -94,8 +96,8 @@ public sealed class AuditStore
       query.EntityType,
       query.EntityId,
       query.UserId,
-      Offset = (query.Page - 1) * PageSize,
-      PageSize,
+      Offset = (query.Page - 1) * pageSize,
+      PageSize = pageSize,
     };
 
     await using SqlConnection connection = await _connectionFactory.OpenAsync(cancellationToken);
@@ -115,7 +117,7 @@ public sealed class AuditStore
         row.Action,
         AuditChanges.Parse(row.Changes)))
       .ToList();
-    return new AuditListResponse(items, total, query.Page, PageSize);
+    return new AuditListResponse(items, total, query.Page, pageSize);
   }
 
   // A row as the query returns it: Changes is still the JSON text.

@@ -284,18 +284,24 @@ public sealed class SandboxStore
     int createdBy,
     CancellationToken cancellationToken)
   {
+    // Each customer was added its own number of days ago (SandboxCustomer.CreatedDaysAgo), so
+    // the dashboard's chart of customers added per day has something to show.
     const string sql = """
-      DECLARE @At datetime2 = DATEADD(day, -@AgeDays, SYSUTCDATETIME());
+      DECLARE @Now datetime2 = SYSUTCDATETIME();
 
       INSERT INTO dbo.Customers (TenantId, Name, Email, Phone, Status, Notes, CreatedAt, CreatedBy, UpdatedAt, UpdatedBy)
-      SELECT @TenantId, c.Name, c.Email, c.Phone, c.Status, c.Notes, @At, @CreatedBy, @At, @CreatedBy
+      SELECT
+        @TenantId, c.Name, c.Email, c.Phone, c.Status, c.Notes,
+        DATEADD(day, -c.CreatedDaysAgo, @Now), @CreatedBy,
+        DATEADD(day, -c.CreatedDaysAgo, @Now), @CreatedBy
       FROM OPENJSON(@Customers)
         WITH (
           Name nvarchar(200) '$.Name',
           Email nvarchar(320) '$.Email',
           Phone nvarchar(50) '$.Phone',
           Status varchar(20) '$.Status',
-          Notes nvarchar(2000) '$.Notes'
+          Notes nvarchar(2000) '$.Notes',
+          CreatedDaysAgo int '$.CreatedDaysAgo'
         ) AS c;
       """;
 
@@ -305,7 +311,6 @@ public sealed class SandboxStore
       {
         TenantId = tenantId,
         CreatedBy = createdBy,
-        AgeDays = SandboxDefinition.SampleDataAgeDays,
         Customers = JsonSerializer.Serialize(customers),
       },
       transaction,
