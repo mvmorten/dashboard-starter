@@ -85,7 +85,7 @@ Enforced by `.editorconfig`, ESLint, and Prettier where possible.
 - **No RLS exemption for any login**, the admin included. Work outside a request sets the tenant itself (`TenantSession` in `src/Db/Tenants`, `SqlConnectionFactory.OpenForTenantAsync`).
 - **A data migration on a tenant-owned table starts with the line `-- for-each-tenant`**: the runner runs it once per tenant with that tenant in `SESSION_CONTEXT`, in one transaction. Without it, RLS shows the migration no rows and it silently changes nothing. Keep schema changes in a separate migration before it, and filter by `CAST(SESSION_CONTEXT(N'TenantId') AS int)`.
 - **SQL in C#:** raw string literals (`"""`), **parameters only**. Never build SQL with `$` interpolation or concatenation of values. Dynamic pieces (sort column, direction) come only from a fixed allow-list in code.
-- **A filtered index that a count or a range reads includes its filter column** (`INCLUDE (DeletedAt)` on an index `WHERE DeletedAt IS NULL`). Without it SQL Server goes back to the table for every row, or scans the whole table (migration 0021 has the numbers).
+- **Every index filtered to live rows includes `DeletedAt`** (`INCLUDE (DeletedAt)` on an index `WHERE DeletedAt IS NULL`). Without it SQL Server goes back to the table for every row, or scans the whole table (migrations 0021 and 0022 have the numbers). CI fails on one that leaves it out.
 - **Stored procedures** only where they clearly help (set-based batch work, heavy reporting, a permission boundary like `dbo.DeleteDemoTenantAuditLog`). Default is inline SQL.
 
 ### Dashboard and background jobs

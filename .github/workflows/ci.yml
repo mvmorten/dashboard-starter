@@ -74,6 +74,35 @@ jobs:
           echo "$output"
           echo "$output" | grep -q "Migrations: 0 applied"
 
+      # An index filtered to live rows (WHERE DeletedAt IS NULL) has to include DeletedAt, or SQL
+      # Server won't answer a "DeletedAt IS NULL" query from the index alone: it goes back to the
+      # table for every row, or scans the whole table (migrations 0021 and 0022 have the numbers).
+      # Nothing fails when one is missing, it's only slow, so this is the check. It lists the
+      # indexes that break the rule, and is shown to catch one made here.
+      - name: Indexes filtered to live rows include DeletedAt
+        run: |
+          sqlcmd="docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -I -h -1 -W -d DashboardStarter -U sa -P LocalDevOnly!ChangeMe1"
+          missing() {
+            $sqlcmd -Q "SET NOCOUNT ON;
+              SELECT CONCAT(OBJECT_NAME(i.object_id), '.', i.name)
+              FROM sys.indexes AS i
+              WHERE i.has_filter = 1
+                AND i.filter_definition = N'([DeletedAt] IS NULL)'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM sys.index_columns AS ic
+                  INNER JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                  WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND c.name = N'DeletedAt')
+              ORDER BY 1;"
+          }
+          found=$(missing)
+          if [ -n "$found" ]; then echo "Filtered to live rows without DeletedAt in the index: $found"; exit 1; fi
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.Customers') AND filter_definition = N'([DeletedAt] IS NULL)';")" = 4 ]
+          $sqlcmd -Q "CREATE INDEX IX_Probe_Live ON dbo.Customers (TenantId, Phone) WHERE DeletedAt IS NULL;"
+          found=$(missing)
+          $sqlcmd -Q "DROP INDEX IX_Probe_Live ON dbo.Customers;"
+          [ "$found" = "Customers.IX_Probe_Live" ]
+
       # seed makes the local account admin@example.com (src/Db/Users/LocalAccount.cs): an
       # ordinary account with a password, Member in Acme and Admin in Globex (Acme's admins are the
       # role checks' own boss and boss2). Twice: the second
@@ -800,9 +829,9 @@ jobs:
       # the new schema, as it has to during a deploy: its cleanup still runs, and records nothing
       # (it doesn't know the new table). Then this build's API, with the same session: the
       # dashboard reads the old sandbox (its sample customers are all exactly 30 days old, as
-      # step 12 made them, so only the two added today are in the chart), the rebuilt index is
-      # the one with DeletedAt in it, and cleanup removes the sandbox and records the run. Its
-      # own database.
+      # step 12 made them, so only the two added today are in the chart), the four rebuilt
+      # indexes are the ones with DeletedAt in them (0021, 0022), and cleanup removes the sandbox
+      # and records the run. Its own database.
       - name: Upgrade from step 12 (the dashboard home arrives)
         env:
           ConnectionStrings__Default: Server=127.0.0.1,1433;Database=UpgradeStep12;User Id=sa;Password=LocalDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
@@ -831,7 +860,7 @@ jobs:
           [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.indexes AS i
             JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
             JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-            WHERE i.name = N'IX_Customers_TenantId_CreatedAt' AND i.has_filter = 1 AND c.name = N'DeletedAt' AND ic.is_included_column = 1;")" = 1 ]
+            WHERE i.object_id = OBJECT_ID(N'dbo.Customers') AND i.filter_definition = N'([DeletedAt] IS NULL)' AND c.name = N'DeletedAt' AND ic.is_included_column = 1;")" = 4 ]
           # The seed's new script, on a database step 12 seeded: the sample tenants get their customers.
           dotnet run --no-build --configuration Release --project src/Db -- seed
           [ "$($sqlcmd -Q "SET NOCOUNT ON; EXEC sp_set_session_context @key = N'TenantId', @value = 1; SELECT COUNT(*) FROM dbo.Customers;")" = 12 ]
