@@ -74,7 +74,8 @@ public static partial class DayBuckets
     return TimeZoneInfo.ConvertTimeToUtc(local, zone);
   }
 
-  [GeneratedRegex(@"^[A-Za-z0-9_+\-]+(/[A-Za-z0-9_+\-]+){0,2}$")]
+  // \A and \z, not ^ and $: $ would also accept a name with a line break after it.
+  [GeneratedRegex(@"\A[A-Za-z0-9_+\-]+(/[A-Za-z0-9_+\-]+){0,2}\z")]
   private static partial Regex ZoneName();
 }
 
