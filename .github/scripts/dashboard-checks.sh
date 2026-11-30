@@ -191,9 +191,11 @@ added=$(sql "SELECT COUNT(*) FROM dbo.BackgroundJobRuns WHERE JobName = '$JOB' A
 if [ "$added" -lt 1 ] || [ "$added" -gt 4 ]; then echo "Expected 1 to 4 runs recorded in 5 seconds, got $added."; exit 1; fi
 
 echo "9. The run that removes a sandbox records exactly what it removed"
+# Runs from here on: earlier steps removed untouched sandboxes too, with the same summary.
+before_b=$(newest_run)
 expect "$(post "$work/b" /api/auth/sign-out)" 204
 # Sandbox B, untouched: 2 tenants, 5 users, and their 6 audit entries, 58 customers and 8 memberships.
-removed_b="Summary = N'{\"tenants\":2,\"users\":5,\"rows\":{\"dbo.AuditLog\":6,\"dbo.Customers\":58,\"dbo.TenantUsers\":8,\"dbo.PasswordResetTokens\":0}}'"
+removed_b="Id > $before_b AND Summary = N'{\"tenants\":2,\"users\":5,\"rows\":{\"dbo.AuditLog\":6,\"dbo.Customers\":58,\"dbo.TenantUsers\":8,\"dbo.PasswordResetTokens\":0}}'"
 wait_for_sql "SELECT COUNT(*) FROM dbo.BackgroundJobRuns WHERE JobName = '$JOB' AND Succeeded = 1 AND $removed_b;" 1
 sleep 3
 expect "$(sql "SELECT COUNT(*) FROM dbo.BackgroundJobRuns WHERE JobName = '$JOB' AND $removed_b;")" 1
