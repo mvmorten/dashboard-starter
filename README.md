@@ -342,7 +342,8 @@ Each milestone above gets its own post covering what was built, the tradeoffs, a
 | 9 | [The CRUD Module: Customers, Row-Level Security, and a Three-Way Merge](https://mvmorten.com/projects/dashboard-starter/the-crud-module) | [v0.9](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.9) | Published |
 | 10 | [The Data Grid: Sorting, Filters, and Columns, Built by Hand](https://mvmorten.com/projects/dashboard-starter/the-data-grid) | [v0.10](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.10) | Published |
 | 11 | [Forms Without a Form Library](https://mvmorten.com/projects/dashboard-starter/forms) | [v0.11](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.11) | Published |
-| 12 | Audit log | v0.12 | Planned |
+| 12 | [Who Changed What: The Audit Log](https://mvmorten.com/projects/dashboard-starter/audit-log) | [v0.12](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.12) | Published |
+| 13 | Dashboard home | v0.13 | Planned |
 | ... | More to come | | |
 
 ## Getting started
