@@ -240,7 +240,7 @@ Every form is built from a few field components in `src/Web/src/forms/`: `TextFi
 
 ## The dashboard home
 
-The first page after signing in: a few numbers about the current tenant, one chart, the newest audit entries, and what the background job last did. Everything on it is real data read when the page loads, nothing is sample numbers. (This is the API; the page itself is the next pull request.)
+The first page after signing in: a few numbers about the current tenant, one chart, the newest audit entries, and what the background job last did. Everything on it is real data read when the page loads, nothing is sample numbers.
 
 | Endpoint | Needs | |
 | --- | --- | --- |
@@ -255,6 +255,21 @@ The first page after signing in: a few numbers about the current tenant, one cha
 - **The audit numbers start when the audit log did.** There's no backfill, so the response includes the tenant's first entry (`firstEntryAt`) next to where the 7 days start (`since`), and the page can say so when the log is younger than the window.
 - **No caching.** Measured with 100,000 customers in one tenant (200,000 in the table) and 300,000 audit entries: the live count reads 358 pages, the 30 days 165, and the two audit numbers 7 between them, a few milliseconds each.
 - **Two indexes made that true.** The audit log had no index in time order, so "the last 7 days" read the tenant's whole log (19,208 pages): `0020` adds `(TenantId, OccurredAt)`. The customer counts had an index that looked right and wasn't used, which is worth knowing about filtered indexes. An index `WHERE DeletedAt IS NULL` holds only live rows, but SQL Server doesn't conclude that a query saying `DeletedAt IS NULL` is fully answered by it: unless the column is in the index, it goes back to the table for every row, and for a big count it gives up and scans the whole table, every tenant's rows to count one tenant's (70,760 page reads and 10 seconds of CPU for the chart). `0021` rebuilds the index with `INCLUDE (DeletedAt)`. A fork's next filtered index that a count or a range reads should include its filter column from the start.
+
+### The page
+
+`src/Web/src/pages/Dashboard.tsx`, with its parts in `src/Web/src/dashboard/`.
+
+- **Three cards:** Customers, Added in the last 30 days, and Changes in the last 7 days. Each is one number you'd check again next week. There's no Members card: that count rarely changes, and the Members page is one click away. One column on a phone, two across from 36rem.
+- **One chart, built by hand.** Customers added per day is an SVG of 30 rectangles, an axis and a few labels (`BarChart.tsx`), with no chart library. The arithmetic (round axis steps, bar positions, which days get a label, the sentence that sums it up) is a pure module with tests, `chart.ts`. A library would start to earn its place with several chart types, stacked or multiple series with a legend, zooming, or animated transitions. Recharts and Chart.js are the usual picks, both MIT; none of those needs are here.
+- **Follow a bar from the screen to the SQL:** the bar's height is `layoutBars()` in `chart.ts`, from `days[i].added`; `useDashboardCustomers` got that from `GET /api/dashboard/customers?timeZone=` with the browser's own zone; `DayBuckets.Last` turned the zone into 30 UTC ranges; and the query in `DashboardStore.CustomersAsync` counted `CreatedAt` in each range, `DeletedAt IS NULL`.
+- **Not a picture only.** A sentence above the chart says what it shows ("11 customers added in the last 30 days, over 9 days."). Pointing at a day, tapping it, or moving with the arrow keys reads that day's number out below the chart as text, so nothing depends on hover. "Show as a table" has every day. The chart is drawn at the width it's given, so it never scrolls sideways; at 390 px the bars are 8 px wide.
+- **Light and dark** come from the design tokens: the bars are `--accent`, the grid `--border`, the labels `--muted`. The chart has no colors of its own.
+- **Recent activity** is the newest 8 audit entries in the audit page's own words and links (`src/Web/src/audit/parts.tsx` is shared by both), with a link to the whole log. Times are full dates and times in your own zone, never "2 hours ago".
+- **A new tenant gets a way forward, not zeros.** With no customers, the cards and the chart give way to one panel: what this page will show, and "Add your first customer" (or, without `customers.edit`, who to ask). A tenant with customers but none added lately gets a sentence in place of a flat chart.
+- **The page arrives in pieces.** The heading and the cards' frames render at once. Each of the three requests then fills in its own section, and one that fails says so in its own place, with "Try again", and leaves the others alone.
+- **Sections follow permissions.** Read-only and Member see the two customer cards, the chart and the job; Admin also sees Changes and Recent activity. The page doesn't ask for what `can()` says it may not have, and the API would answer 403 if it did.
+- **The job card** says when the cleanup last ran, how long it took, what it removed and about when the next run is due. A failed run says only "The last run failed": the reason is in the server's log, and the API never sends it. With sandboxes off there's no card at all.
 
 ### Background jobs
 
@@ -337,7 +352,7 @@ The goal is the 80% every dashboard app needs on day one:
 - [x] Forms with shared validation rules
 - [ ] Settings and user profile pages
 - [x] Audit log of who changed what
-- [ ] Dashboard home with KPI cards and a chart, from real data (the API is in; the page is next)
+- [x] Dashboard home with KPI cards and a chart, from real data
 - [ ] Error handling, logging, and health checks
 - [ ] Automated tests for API and UI
 - [x] CI pipeline and a documented deployment path, with a live demo deployed on every merge
