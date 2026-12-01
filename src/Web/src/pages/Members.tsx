@@ -23,6 +23,7 @@ import {
 import { sortRows, type SortValue } from "../grid/sortRows";
 import { useColumnChoices } from "../grid/useColumnChoices";
 import { useListState } from "../grid/useListState";
+import { ErrorReference } from "../layout/ErrorReference";
 import { useMediaQuery } from "../layout/useMediaQuery";
 import { usePageTitle } from "../layout/usePageTitle";
 import type { Member, Role } from "../members/members";
@@ -106,6 +107,7 @@ export default function Members() {
       <div role="alert">
         <h1>Members</h1>
         <p className="lead">The server didn&apos;t answer.</p>
+        <ErrorReference error={members.error} />
         <button type="button" onClick={() => void members.refetch()}>
           Try again
         </button>

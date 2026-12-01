@@ -5,6 +5,19 @@
   color: var(--muted);
 }
 
+/* Under "The server didn't answer": the failed request's id (layout/ErrorReference.tsx).
+   32 characters with no spaces, so it has to be allowed to wrap on a phone. */
+.error-reference {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.lead:has(+ .error-reference) {
+  margin-bottom: var(--space-2);
+}
+
 .checks {
   margin: 0 0 var(--space-6);
   padding: 0;

@@ -38,3 +38,7 @@ public sealed record DatabaseHealth(
   int AppliedMigrations,
   int ExpectedMigrations,
   int? SessionTenantId);
+
+/// <summary>Response body for GET /api/health/live and /api/health/ready: the status and nothing else.</summary>
+/// <param name="Status">"Healthy" or "Unhealthy".</param>
+public sealed record ProbeResponse(string Status);

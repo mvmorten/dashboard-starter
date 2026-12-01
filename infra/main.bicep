@@ -75,6 +75,12 @@ resource web 'Microsoft.Web/sites@2024-04-01' = {
       // DashboardStarter.Db.dll, which the API references for its list of migrations.
       appCommandLine: 'dotnet DashboardStarter.Api.dll'
       alwaysOn: true
+      // App Service asks this path once a minute and replaces an instance that keeps failing.
+      // Liveness, not readiness: it never touches the database, so a database that is down or
+      // paused doesn't get the app restarted (which wouldn't help), and the probe doesn't keep
+      // a serverless database awake. It only acts with two or more instances; with one, it's
+      // what the portal's Health check page shows.
+      healthCheckPath: '/api/health/live'
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       http20Enabled: true

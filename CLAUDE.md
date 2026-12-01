@@ -59,8 +59,13 @@ Enforced by `.editorconfig`, ESLint, and Prettier where possible.
 - Always inject `ILogger<T>` (constructor injection). Not `ILogger`, not `ILoggerFactory`, not `app.Logger`.
 - Message templates with named placeholders, never interpolation: `_logger.LogInformation("Applied {Migration}", name)`, not `$"Applied {name}"`. CA2254 is an error, so the build enforces this.
 - Never log secrets: passwords, connection strings, tokens, cookies, password hashes.
-- Every request's log scope carries `UserId` and `TenantId` (`RequestLogScopeMiddleware`). Ids only, never names or emails.
-- Not yet: JSON output and a global exception handler come in later steps. Don't add them early.
+- Every request's log scope carries `TraceId` (the request id), `UserId` and `TenantId` (`RequestLogScopeMiddleware`). Ids only, never names or emails.
+- Output is JSON outside Development and text in Development, chosen by `Logging:Console:FormatterName` in the two appsettings files. Anything that reads a non-Development log (CI, a script) parses lines with `jq`; don't grep for the text format.
+- **Don't catch an exception just to log it or to answer 500.** Let it reach `UnhandledExceptionMiddleware` (`src/Api/Hosting`), which logs it once and answers with ProblemDetails and a `requestId`. Catch only what the code can do something about (`SqlException` in a health check, a job's own run). An error response never carries an exception's type, message or stack trace.
+- Log an endpoint's name or a route template, never `Request.Path` or other text the caller chose.
+- A request the client abandoned is logged as information by the same middleware. Pass the `CancellationToken` through to every query so it can end early.
+- Health: `/api/health` (status and build, for people and the deploy), `/api/health/live` (never touches the database; what a platform's restart probe gets) and `/api/health/ready` (database reachable). Don't add a dependency check to `live`.
+- A new setting that a wrong value would break at run time gets a line in `SettingsCheck.Problems` (`src/Api/Hosting`), so the API refuses to start instead.
 - The Db runner is a CLI: its per-file results go to `Console`. That's output, not logging.
 
 ## Dependencies

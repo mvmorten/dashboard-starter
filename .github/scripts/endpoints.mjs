@@ -251,6 +251,22 @@ export const endpoints = [
     tenant: "none",
     why: "Status and the build stamp.",
   },
+  {
+    route: "GET /api/health/live",
+    needs: "anonymous",
+    request: () => ({ path: "/api/health/live" }),
+    allowed: 200,
+    tenant: "none",
+    why: "The status only; never touches the database.",
+  },
+  {
+    route: "GET /api/health/ready",
+    needs: "anonymous",
+    request: () => ({ path: "/api/health/ready" }),
+    allowed: 200,
+    tenant: "none",
+    why: "The status only; its query is SELECT 1.",
+  },
 ];
 
 // A permission an action checks itself, past its [Authorize] line. checkTable can't see these

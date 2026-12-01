@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router";
 import App from "./App.tsx";
 import { setUnauthorizedHandler } from "./api";
 import { meQueryKey } from "./auth/me";
+import { ErrorBoundary } from "./layout/ErrorBoundary";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/shell.css";
@@ -47,7 +48,9 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
       </BrowserRouter>
       {QueryDevtools && (
         <Suspense fallback={null}>

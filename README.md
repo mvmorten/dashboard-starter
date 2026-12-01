@@ -286,6 +286,58 @@ The demo sandbox cleanup (see "Demo sandboxes") is the starter's one background 
 - **Seeing a run locally:** the job runs once when the API starts, so there's always one. To watch more, start the API with `Demo__CleanupInterval=00:00:10` set.
 - **Recording your own job** is one call at the end of a run and one in its `catch`: `JobRuns.RecordAsync(connection, "MyJob", startedAt, new { sent = 12 }, error, cancellationToken)` (`src/Api/Jobs/JobRuns.cs`; `SandboxCleanup` is the one to copy). Then add it to `DashboardController.Jobs`. If its summary says anything about one tenant's data, give that endpoint a permission, or give the job a tenant-owned table of its own.
 
+## Errors, logs and health
+
+What happens when something goes wrong, and how you find out. All of it is ASP.NET Core's own pieces; nothing was added to the Dependencies table.
+
+### An exception nobody caught
+
+One middleware, first in the pipeline, catches it (`src/Api/Hosting/UnhandledExceptionMiddleware.cs`). It's a `try`/`catch` you can read, not `UseExceptionHandler`, which re-runs the request through a second pipeline to build the answer.
+
+- **The answer** is a `500` in the same ProblemDetails shape as every other error, with a `requestId`:
+
+  ```json
+  {
+    "title": "Something went wrong on the server",
+    "status": 500,
+    "detail": "It has been logged. If you report it, include this reference: 58df542b3cc58707bad67e514250818c",
+    "requestId": "58df542b3cc58707bad67e514250818c"
+  }
+  ```
+
+  Never the exception: its message can quote SQL, row values and file paths.
+- **The log** gets one `Error` line with the exception, the endpoint's name, and the same id.
+- **The request id is the W3C trace id**, the 32 hex characters ASP.NET Core already gives every request (`Hosting/RequestId.cs`). The logger puts it on every line a request writes, as `TraceId`, next to `UserId` and `TenantId`. So nothing is generated or passed along by our code, and it's the id a tracing tool will show for the same request.
+- **In the browser**, a form shows the `detail` as it does for any error, and a page that couldn't load shows "Reference:" and the id under its message (`src/Web/src/layout/ErrorReference.tsx`).
+- **A request the client abandoned isn't an error.** Closing the tab, navigating away, or TanStack Query cancelling a fetch it no longer needs ends the SQL query through its `CancellationToken`, and that throws. The same middleware logs it as one `Information` line with no stack trace, so the error log stays a list of things someone should look at.
+- **A bug while rendering** is caught by one error boundary around the whole app (`src/Web/src/layout/ErrorBoundary.tsx`): a message, "Reload the page", and a link home, instead of React's blank screen. The error goes to the browser's console. Nothing sends front-end errors to the server; a fork that wants that adds an endpoint with a size limit and a rate limit, or a service.
+
+### Logs
+
+- **JSON outside Development**, one object per line, on the console: `Timestamp` (UTC), `LogLevel`, `Category`, `Message`, the message's own named values under `State`, and `Scopes` with `TraceId`, `UserId` and `TenantId`. A log service can search any of those as a field. Development keeps readable text. It's the built-in console formatter, switched by one setting: `Logging:Console:FormatterName` is `json` in `appsettings.json` and `simple` in `appsettings.Development.json`.
+- **Where they go** is the host's business, not the app's: the app writes to standard output and stops there. On App Service that's the container log (`docs/deploy-azure.md`, "Day to day").
+- **Find a reported error:** search for the reference. Every line of that request has it as `TraceId`.
+
+### Health
+
+Three addresses, all public, all answered on any host name:
+
+| Endpoint | Asks | Answers | For |
+| --- | --- | --- | --- |
+| `GET /api/health` | Is it up, can it reach the database, and which build is it? | `200` or `503`, with the status and the build stamp | People (the Health page) and the deploy, which waits for the new commit |
+| `GET /api/health/live` | Is the process answering? | Always `200`. Never touches the database | Whatever restarts or replaces an instance: App Service's health check, a Kubernetes liveness probe |
+| `GET /api/health/ready` | Can this instance serve a request now? | `200`, or `503` when the database can't be reached | A load balancer deciding where to send traffic, an uptime monitor |
+
+Two probes because they have different consequences. A platform restarts an instance that fails liveness, and restarting the app doesn't fix a database, so liveness must not depend on one. A liveness probe that runs a query every minute also keeps a serverless database from ever pausing. `infra/main.bicep` points App Service's health check at `/api/health/live`.
+
+They're controller actions next to the first one (`src/Api/Health/HealthController.cs`), not ASP.NET Core's health checks middleware: the whole of readiness is one `SELECT 1`, and this way it reads like every other endpoint.
+
+### Settings that can't work
+
+The API checks itself before it starts and exits with a message naming what to fix: a pending migration, Data Protection keys it can't load, half-configured email, and since step 15 its own numbers (`src/Api/Hosting/SettingsCheck.cs`). A rate limit or a session length of 0 used to start fine and fail on the first request that used it; now it's `Auth__SignInPermitLimit is 0. It must be 1 or more.` and exit code 1.
+
+In Production it also warns, without stopping, when `CanonicalHost` isn't set or forwarded headers aren't on. Behind a proxy that ends TLS, the second one means no HSTS header, a `500` when the app tries to set a `Secure` cookie, and one rate limit shared by every visitor.
+
 ## Testing and CI
 
 Almost every test here runs against the real thing: the real API, a real SQL Server, and for one test a real browser. There are no mocks and no in-memory database, because the bugs this kind of app has live between the layers: a query that forgot its tenant, a role that reaches an endpoint it shouldn't, a migration that breaks the code still running. There is also no .NET test project. The API's tests are scripts that call it over HTTP the way the browser does, which keeps them readable from top to bottom and means a fork can drop any of them by deleting a file and a CI step.
@@ -300,7 +352,8 @@ Almost every test here runs against the real thing: the real API, a real SQL Ser
 | The API, every endpoint at once | Permissions: each endpoint, signed out and as each role, is a 401, a 403 or let in. Tenant isolation: another tenant's id is a 404, and its rows are in none of your lists | [`endpoints.mjs`](.github/scripts/endpoints.mjs) (the table), [`permission-checks.mjs`](.github/scripts/permission-checks.mjs), [`isolation-checks.mjs`](.github/scripts/isolation-checks.mjs) |
 | The database | Row-Level Security on every tenant-owned table, for both logins; the API's login can't change the schema; migrations are idempotent and an edited one is refused; seed reruns cleanly; live-row indexes include `DeletedAt`; cleanup knows every table; the permissions in the database are the ones in the code | [`rls-checks.sh`](.github/scripts/rls-checks.sh) and steps in [`ci.yml`](.github/workflows/ci.yml) |
 | Upgrades | A database made by an earlier step's code, migrated by this one, with the old API still running against the new schema as it does during a deploy | Steps in `ci.yml`, one per step that changed the schema (7, 8, 11, 12) |
-| Production mode | The API serving the React build: deep links, real 404s, `__Host-` cookies, HSTS, sandboxes and email off by default | A step in `ci.yml`, with curl |
+| Production mode | The API serving the React build: deep links, real 404s, `__Host-` cookies, HSTS, sandboxes and email off by default, the health probes, JSON logs | A step in `ci.yml`, with curl |
+| Failures | A setting that can't work stops the start; an abandoned request isn't logged as an error; with SQL Server stopped, a `500` with a request id and one matching log line, liveness `200`, readiness `503` | The last step of the `dotnet` job, which stops the database |
 | The whole app, in a browser | One happy path, start to finish (below) | [`src/Web/e2e/smoke.spec.ts`](src/Web/e2e/smoke.spec.ts), with Playwright: `npm run test:e2e` |
 
 The isolation suite runs twice in CI, the second time with the Row-Level Security policy switched off. With the policy on, a query that forgot its own `TenantId = @TenantId` still answers 404, because the policy hides the row: the test can't see the mistake. Only without the net does it show that the API's own filters hold.
@@ -401,7 +454,7 @@ Mostly style, written down so contributors know what to expect. Enforced by `.ed
 - **C#:** a classic `Program` class with `Main` (no top-level statements), implicit usings off so every file lists its own `using` lines, file-scoped namespaces, and nullable reference types on.
 - **Front end:** standard Prettier formatting, with ESLint enforcing braces.
 - **Mobile first.** The base CSS targets a phone, and `min-width` media queries add the larger layouts. Every screen has to work at 390 px wide without the page scrolling sideways; wide content like data grids scrolls inside its own container. Touch targets are at least 44 px, and nothing is reachable only by hover.
-- **Logging:** the built-in `Microsoft.Extensions.Logging` with the console provider. Always inject `ILogger<T>`, so every message is tagged with the class that wrote it. Write message templates with named placeholders, `_logger.LogInformation("Applied {Migration}", name)`, never string interpolation: interpolation loses the named values and builds the string even when that log level is off. The build enforces this (rule CA2254). Never log secrets: passwords, connection strings, tokens, cookies. Per-request scopes, JSON output, and a global exception handler come in later steps. The Db runner is a command-line tool, so it prints its results with `Console` directly; that's output, not logging.
+- **Logging:** the built-in `Microsoft.Extensions.Logging` with the console provider. Always inject `ILogger<T>`, so every message is tagged with the class that wrote it. Write message templates with named placeholders, `_logger.LogInformation("Applied {Migration}", name)`, never string interpolation: interpolation loses the named values and builds the string even when that log level is off. The build enforces this (rule CA2254). Never log secrets: passwords, connection strings, tokens, cookies. Every request's lines carry its trace id, user id and tenant id; outside Development the output is JSON (see "Errors, logs and health"). The Db runner is a command-line tool, so it prints its results with `Console` directly; that's output, not logging.
 
 ## Dependencies
 
@@ -417,7 +470,6 @@ It's a principle, loosely held: it guides the decision, it doesn't rule out good
 | `Azure.Extensions.AspNetCore.DataProtection.Blobs` | API | Keeps the Data Protection keys (which encrypt the sign-in cookie) in Azure Blob Storage, so a deploy or restart doesn't sign everyone out. Only used when `DataProtection__BlobUri` is set. |
 | `Azure.Extensions.AspNetCore.DataProtection.Keys` | API | Encrypts those keys with a Key Vault key that never leaves the vault, so a copy of the blob alone is useless. Safety. |
 | `Azure.Identity` | API | Lets the app sign in to Storage and Key Vault with its managed identity, so no storage key or secret sits in its settings. |
-| `System.Security.Cryptography.Pkcs` | Security pin | Not used directly. SqlClient 7.1.1 pulls in 9.0.18, which has two denial-of-service advisories, so `Directory.Packages.props` pins it to the patched 10.0.13. Remove the pin once SqlClient depends on a patched version itself. |
 | `react`, `react-dom` | Front end | The UI library the front end is built on. |
 | `react-router` | Front end | Client-side routing: the URL changes and the right page renders without a reload, and back, forward, and deep links work. The browser has no built-in way to do that for a single-page app. We use only the declarative parts (`BrowserRouter`, `Routes`, `Route`, `NavLink`), not its data loaders or framework mode, so data fetching stays in our own code. |
 | `@tanstack/react-query` | Front end | Server data: caching, sharing one request between components, and re-checking when the tab regains focus. Doing that by hand with `useEffect` is where stale data, double requests, and missed cancellations come from, so this is a gain in correctness. It sits on a plain `fetch` client (`src/Web/src/api.ts`), with one hook per resource. |
@@ -459,7 +511,7 @@ The goal is the 80% every dashboard app needs on day one:
 - [ ] Settings and user profile pages
 - [x] Audit log of who changed what
 - [x] Dashboard home with KPI cards and a chart, from real data
-- [ ] Error handling, logging, and health checks
+- [x] Error handling, logging, and health checks
 - [x] Automated tests for API and UI
 - [x] CI pipeline and a documented deployment path, with a live demo deployed on every merge
 

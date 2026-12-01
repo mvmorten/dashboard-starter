@@ -16,14 +16,4 @@
     <PackageVersion Include="Azure.Extensions.AspNetCore.DataProtection.Keys" Version="1.6.5" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
   </ItemGroup>
-  <ItemGroup>
-    <!--
-      Security pins for transitive dependencies. Not referenced by any project directly.
-      Remove a pin once the package that pulls it in depends on a patched version itself.
-
-      System.Security.Cryptography.Pkcs: Microsoft.Data.SqlClient 7.1.1 brings in 9.0.18,
-      which has two denial-of-service advisories (CVE-2026-70162, CVE-2026-84008).
-    -->
-    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
-  </ItemGroup>
 </Project>

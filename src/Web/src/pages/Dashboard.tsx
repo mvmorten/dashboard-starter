@@ -26,6 +26,7 @@ import {
   useDashboardJobs,
 } from "../dashboard/useDashboard";
 import { formatUtc, formatUtcDate, utcIso } from "../format";
+import { ErrorReference } from "../layout/ErrorReference";
 import { usePageTitle } from "../layout/usePageTitle";
 
 // The dashboard home: a few numbers about the current tenant, one chart, the newest audit
@@ -135,6 +136,7 @@ export default function Dashboard() {
 interface Query<T> {
   data: T | undefined;
   isError: boolean;
+  error: unknown;
   isFetching: boolean;
   refetch: () => unknown;
 }
@@ -169,6 +171,7 @@ function Loaded<T>({
         <p>
           Couldn&apos;t load {what}. The rest of the page isn&apos;t affected.
         </p>
+        <ErrorReference error={query.error} />
         <button
           type="button"
           onClick={() => void query.refetch()}

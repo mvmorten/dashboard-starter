@@ -2,7 +2,12 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ApiError, isAntiforgeryProblem, readCookie } from "./apiError.ts";
+import {
+  ApiError,
+  isAntiforgeryProblem,
+  readCookie,
+  referenceOf,
+} from "./apiError.ts";
 
 describe("ApiError", () => {
   test("carries the status and the body, and is an Error", () => {
@@ -49,6 +54,46 @@ describe("ApiError", () => {
     const error = new ApiError(503, health);
     assert.equal(error.body, health);
     assert.equal(error.title, null);
+  });
+});
+
+describe("requestId and referenceOf", () => {
+  const id = "58df542b3cc58707bad67e514250818c";
+
+  test("reads the reference from a 500's body", () => {
+    const error = new ApiError(500, {
+      status: 500,
+      title: "Something went wrong on the server",
+      requestId: id,
+    });
+    assert.equal(error.requestId, id);
+    assert.equal(referenceOf(error), id);
+  });
+
+  test("null when the body has none", () => {
+    assert.equal(new ApiError(500, { status: 500 }).requestId, null);
+    assert.equal(new ApiError(502, null).requestId, null);
+    assert.equal(new ApiError(502, "Bad Gateway").requestId, null);
+  });
+
+  test("anything that isn't 32 hex characters isn't a reference", () => {
+    for (const requestId of [
+      "",
+      "abc",
+      id.toUpperCase(),
+      id + "0",
+      `00-${id}-0123456789abcdef-00`,
+      "<b>58df542b3cc58707bad67e514250818c</b>",
+      12345,
+    ]) {
+      assert.equal(new ApiError(500, { requestId }).requestId, null);
+    }
+  });
+
+  test("an error that isn't from the API has no reference", () => {
+    assert.equal(referenceOf(new TypeError("Failed to fetch")), null);
+    assert.equal(referenceOf(null), null);
+    assert.equal(referenceOf(undefined), null);
   });
 });
 

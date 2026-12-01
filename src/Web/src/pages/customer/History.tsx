@@ -9,6 +9,7 @@ import {
 import { useCustomerHistory } from "../../audit/useAudit";
 import { formatUtc, utcIso } from "../../format";
 import { Pager } from "../../grid/Pager";
+import { ErrorReference } from "../../layout/ErrorReference";
 
 // A customer's audit entries, newest first: who, when, and what changed. A stacked list at
 // every width (an entry can hold a 2000-character note, which no table column fits).
@@ -27,6 +28,7 @@ export default function History({ customerId }: { customerId: number }) {
       ) : history.isError ? (
         <div role="alert">
           <p>The history didn&apos;t load.</p>
+          <ErrorReference error={history.error} />
           <button type="button" onClick={() => void history.refetch()}>
             Try again
           </button>
