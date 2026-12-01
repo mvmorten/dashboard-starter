@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace DashboardStarter.Api;
 
@@ -46,6 +47,14 @@ public static class Program
       new SqlConnectionFactory(connectionString, services.GetRequiredService<IHttpContextAccessor>()));
     builder.Services.AddSingleton<StartupSchemaCheck>();
     builder.Services.AddSingleton<DataProtectionCheck>();
+    builder.Services.AddSingleton<SettingsCheck>();
+
+    // Every log line written during a request carries the request's trace id, as TraceId. It's
+    // the same id a 500 answers with as requestId (Hosting/RequestId.cs), so a reported error
+    // leads to its lines. The default also adds SpanId and ParentId, which only mean something
+    // to a tracing tool. The format itself is configuration: JSON, one object per line, in
+    // appsettings.json; readable text in appsettings.Development.json.
+    builder.Logging.Configure(options => options.ActivityTrackingOptions = ActivityTrackingOptions.TraceId);
 
     DemoOptions demo = AddDemoSandboxes(builder);
     AddAuthentication(builder, demo);
@@ -70,7 +79,9 @@ public static class Program
     WebApplication app = builder.Build();
 
     // With sandboxes on, the cleanup must know every table a sandbox's rows can be in.
-    bool canStart = await app.Services.GetRequiredService<StartupSchemaCheck>().RunAsync()
+    // Settings first: it needs nothing but configuration, and its message is the most specific.
+    bool canStart = app.Services.GetRequiredService<SettingsCheck>().Run()
+      && await app.Services.GetRequiredService<StartupSchemaCheck>().RunAsync()
       && app.Services.GetRequiredService<DataProtectionCheck>().Run()
       && app.Services.GetRequiredService<EmailCheck>().Run()
       && (!demo.SandboxesEnabled || await app.Services.GetRequiredService<SandboxCleanup>().CheckCoverageAsync());
@@ -85,6 +96,10 @@ public static class Program
     // front end ends TLS and passes the original scheme and client IP in X-Forwarded-Proto and
     // X-Forwarded-For. Without it, Request.IsHttps is false (no HSTS header), and every
     // request seems to come from the front end (one sign-in rate limit for everyone).
+
+    // First of ours, so an exception from anything below is logged once and answered with a
+    // 500 that carries the request id, and a request the client abandoned isn't an error.
+    app.UseMiddleware<UnhandledExceptionMiddleware>();
 
     if (app.Environment.IsProduction())
     {

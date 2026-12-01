@@ -22,6 +22,7 @@ import {
 } from "../grid/listState";
 import { Pager } from "../grid/Pager";
 import { useListState } from "../grid/useListState";
+import { ErrorReference } from "../layout/ErrorReference";
 import { useMediaQuery } from "../layout/useMediaQuery";
 import { usePageTitle } from "../layout/usePageTitle";
 import { useMembers } from "../members/useMembers";
@@ -101,6 +102,7 @@ export default function Audit() {
       <div role="alert">
         <h1>Audit log</h1>
         <p className="lead">The server didn&apos;t answer.</p>
+        <ErrorReference error={failed} />
         <button
           type="button"
           onClick={() => {

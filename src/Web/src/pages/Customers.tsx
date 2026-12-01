@@ -35,6 +35,7 @@ import {
 import { Pager } from "../grid/Pager";
 import { useColumnChoices } from "../grid/useColumnChoices";
 import { useListState } from "../grid/useListState";
+import { ErrorReference } from "../layout/ErrorReference";
 import { useArrivalNotice } from "../layout/useArrivalNotice";
 import { useMediaQuery } from "../layout/useMediaQuery";
 import { usePageTitle } from "../layout/usePageTitle";
@@ -148,6 +149,7 @@ export default function Customers() {
       <div role="alert">
         <h1>Customers</h1>
         <p className="lead">The server didn&apos;t answer.</p>
+        <ErrorReference error={customers.error} />
         <button type="button" onClick={() => void customers.refetch()}>
           Try again
         </button>

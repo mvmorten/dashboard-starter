@@ -4,6 +4,7 @@ import { ApiError } from "../api";
 import { Permissions, can } from "../auth/permissions";
 import { useMe } from "../auth/useMe";
 import { useCustomer, useDeletedCustomer } from "../customers/useCustomers";
+import { ErrorReference } from "../layout/ErrorReference";
 import { usePageTitle } from "../layout/usePageTitle";
 import CustomerEditor from "./customer/CustomerEditor";
 import CustomerView from "./customer/CustomerView";
@@ -109,6 +110,7 @@ function ExistingCustomer({ id }: { id: number }) {
       <BackLink />
       <h1>Customer</h1>
       <p className="lead">The server didn&apos;t answer.</p>
+      <ErrorReference error={customer.error} />
       <button type="button" onClick={() => void customer.refetch()}>
         Try again
       </button>

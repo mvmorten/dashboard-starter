@@ -712,6 +712,22 @@ jobs:
             exit 1
           fi
 
+          # The two probes (step 15): the status and nothing else, no build stamp.
+          [ "$(curl -sf http://localhost:5081/api/health/live)" = '{"status":"Healthy"}' ]
+          [ "$(curl -sf http://localhost:5081/api/health/ready)" = '{"status":"Healthy"}' ]
+
+          # Outside Development the log is JSON, one object per line: jq reads every line or
+          # fails. A signed-in request's lines carry its trace id, user and tenant as fields.
+          jq -e -s 'length > 0 and all(.[]; has("Timestamp") and has("LogLevel") and has("Message"))' api-prod.log > /dev/null
+          jq -e -s 'any(.[]; .Category == "DashboardStarter.Api.Auth.AuthController"
+            and (.Scopes | any(.TraceId? | strings | test("^[0-9a-f]{32}$"))))' api-prod.log > /dev/null
+          # Production without CanonicalHost starts, and says so once.
+          [ "$(jq -s '[.[] | select(.LogLevel == "Warning" and (.Message | startswith("CanonicalHost isn")))] | length' api-prod.log)" = 1 ]
+          if grep -q 'ASPNETCORE_FORWARDEDHEADERS_ENABLED' api-prod.log; then
+            echo "Forwarded headers are on here, so there should be no warning about them."
+            exit 1
+          fi
+
       # A database that has the step 7 shared demo account, made by step 7's own code (pinned
       # to the step 7 commit), then migrated by this build: migration 0012 marks its five users
       # and two tenants expired, and the API's first cleanup run removes them, leaving the
@@ -1024,6 +1040,77 @@ jobs:
             exit 1
           fi
           echo "$output" | grep -q "edited after it was applied"
+
+      # Step 15. Last in this job on purpose: it stops the database, and nothing here starts
+      # it again.
+      #
+      # First, a setting that can't work (a rate limit of 0) stops the API at startup with a
+      # message naming it, instead of failing the first sign-in.
+      #
+      # Then the Production API from the step above, which is still running. A request the
+      # client abandons isn't an error: twenty are cut off after a few milliseconds, and the
+      # log must still hold no Error line. (How many were really cut off mid-query depends on
+      # timing, so that number is printed, not checked.)
+      #
+      # Then a real failure, with no test-only code in the app: stop SQL Server and ask for
+      # something that needs it. The answer is a 500 in the API's usual shape, with a request
+      # id and nothing about what went wrong; the log has exactly one Error line with that id
+      # and the exception; liveness still answers 200 and readiness 503.
+      - name: Failures (a bad setting, an abandoned request, the database going away)
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+        run: |
+          set +e
+          Auth__SignInPermitLimit=0 timeout 60 dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5099 > api-settings.log 2>&1
+          code=$?
+          set -e
+          cat api-settings.log
+          [ "$code" = 1 ]
+          grep -q 'Auth__SignInPermitLimit is 0. It must be 1 or more.' api-settings.log
+
+          https="-H X-Forwarded-Proto:https"
+          curl -sf $https -c fail-jar -b fail-jar -o /dev/null http://localhost:5081/api/auth/antiforgery
+          token=$(awk '$6 == "__Host-ds-xsrf" { print $7 }' fail-jar)
+          curl -sf $https -c fail-jar -b fail-jar -o /dev/null -H "X-XSRF-TOKEN: $token" -H 'Content-Type: application/json' \
+            -d '{"email":"boss@example.com","password":"a-long-enough-password"}' http://localhost:5081/api/auth/sign-in
+          # Also fills the session cache, so the request below fails in the controller's query.
+          curl -sf $https -b fail-jar -o /dev/null http://localhost:5081/api/customers
+
+          for attempt in $(seq 1 20); do
+            curl -s $https -b fail-jar --max-time 0.00$((attempt % 9 + 1)) -o /dev/null "http://localhost:5081/api/customers?search=a$attempt" || true
+          done
+          sleep 2
+          echo "Abandoned requests the API noticed: $(grep -c 'The client went away' api-prod.log || true)"
+          if [ "$(jq -s '[.[] | select(.LogLevel == "Error" or .LogLevel == "Critical")] | length' api-prod.log)" != 0 ]; then
+            echo "An abandoned request was logged as an error."
+            jq -c 'select(.LogLevel == "Error" or .LogLevel == "Critical")' api-prod.log
+            exit 1
+          fi
+
+          docker stop ${{ job.services.sqlserver.id }}
+          status=$(curl -s $https -b fail-jar --max-time 60 -D error-headers.txt -o error.json -w '%{http_code}' http://localhost:5081/api/customers)
+          cat error.json
+          [ "$status" = 500 ]
+          grep -qi '^content-type: application/problem+json' error-headers.txt
+          id=$(jq -r .requestId error.json)
+          echo "$id" | grep -qE '^[0-9a-f]{32}$'
+          [ "$(jq -r .title error.json)" = "Something went wrong on the server" ]
+          [ "$(jq -r .detail error.json)" = "It has been logged. If you report it, include this reference: $id" ]
+          # Nothing else: no exception type, no message, no stack trace.
+          [ "$(jq -r 'keys | join(",")' error.json)" = "detail,requestId,status,title" ]
+
+          [ "$(curl -s --max-time 60 -o /dev/null -w '%{http_code}' http://localhost:5081/api/health/live)" = 200 ]
+          [ "$(curl -s --max-time 60 -o ready.json -w '%{http_code}' http://localhost:5081/api/health/ready)" = 503 ]
+          [ "$(cat ready.json)" = '{"status":"Unhealthy"}' ]
+          [ "$(curl -s --max-time 60 -o /dev/null -w '%{http_code}' http://localhost:5081/api/health)" = 503 ]
+
+          sleep 2
+          jq -c 'select(.LogLevel == "Error")' api-prod.log | cut -c 1-600
+          [ "$(jq -s --arg id "$id" '[.[] | select(.LogLevel == "Error"
+            and (.Scopes | any(.TraceId? == $id))
+            and (.Message | contains($id))
+            and (.Exception | contains("SqlException")))] | length' api-prod.log)" = 1 ]
+          [ "$(jq -s '[.[] | select(.LogLevel == "Error")] | length' api-prod.log)" = 1 ]
 
   web:
     name: web
