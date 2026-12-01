@@ -34,13 +34,23 @@ describe("the Content-Security-Policy", () => {
       ),
       "utf8",
     );
-    const constant = source.match(
-      /ContentSecurityPolicy =\s*((?:\s*\+?\s*"[^"]*")+);/,
+    // The constant is one quoted piece per line, joined with +. Read line by line from its
+    // declaration to the line that ends it.
+    const lines = source.split("\n").map((line) => line.trim());
+    const start = lines.findIndex((line) =>
+      line.endsWith("ContentSecurityPolicy ="),
     );
-    assert.ok(constant, "ContentSecurityPolicy isn't where this test looks.");
-    const text = [...constant[1].matchAll(/"([^"]*)"/g)]
-      .map((part) => part[1])
-      .join("");
+    assert.ok(start >= 0, "ContentSecurityPolicy isn't where this test looks.");
+    let text = "";
+    for (const line of lines.slice(start + 1)) {
+      const piece = line.match(/^(?:\+ )?"([^"]*)";?$/);
+      assert.ok(piece, `Not a quoted piece of the policy: ${line}`);
+      text += piece[1];
+      if (line.endsWith(";")) {
+        break;
+      }
+    }
+
     assert.equal(productionPolicy, text);
   });
 
