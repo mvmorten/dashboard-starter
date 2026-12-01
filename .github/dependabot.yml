@@ -24,6 +24,24 @@ updates:
     commit-message:
       prefix: deps
 
+  # The .NET SDK version in global.json. CI and the deploy install the SDK from that file
+  # (setup-dotnet's global-json-file), and rollForward there already lets a newer feature band
+  # build, so this only moves the floor: the oldest SDK a contributor can build with. Version
+  # updates only; Dependabot has no security updates for this ecosystem.
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: America/Phoenix
+    ignore:
+      # A new major is a new .NET, and the project stays on the current LTS (see README, The
+      # stack). Moving to one means the target framework and the packages too: by hand.
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: deps
+
   # npm: the front end.
   - package-ecosystem: npm
     directory: /src/Web

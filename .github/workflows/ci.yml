@@ -577,6 +577,52 @@ jobs:
           node .github/scripts/rule-cases.mjs || { cat api-rules.log; exit 1; }
           kill $pid
 
+      # Two suites over one table of every endpoint (.github/scripts/endpoints.mjs). Both start by
+      # reading the controllers in src/Api: an action with no row in the table, or a row whose
+      # permission isn't the one on the action's [Authorize], fails here, so a new endpoint can't
+      # ship unlisted.
+      # Permissions: each endpoint, signed out and as each role (and as an account with no tenant),
+      # gets 401, 403 or in, exactly as the role's permissions say.
+      # Tenant isolation: from Globex, as an Admin there, every endpoint that takes an id is a 404
+      # for Acme's ids (with the real RowVersion, so a write that got through would land), and
+      # nothing of Acme's is in Globex's lists or numbers. Uses seed's local account, which is a
+      # member of both.
+      # The isolation suite runs twice. With Row-Level Security on, as deployed, it can't tell
+      # whether a query has its own "TenantId = @TenantId": take that line out and the policy
+      # still hides the row, so the answer is still a 404. So the second run switches the policy
+      # off (as the admin; the API's login can't) and expects the same answers from the API's
+      # filters alone. The net is only a net if the thing above it holds without it.
+      # Node, like the rule cases, so this comes after setup-node. Its own API instance.
+      - name: Permission and tenant isolation checks (every endpoint)
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+          BASE: http://localhost:5098
+          SQLCMD: docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -I -h -1 -W -d DashboardStarter -U sa -P LocalDevOnly!ChangeMe1
+        run: |
+          db="dotnet run --no-build --configuration Release --project src/Db --"
+          echo 'a-long-enough-password' | $db create-user --email notenant@example.com --name "No Tenant" --password-stdin
+          dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5098 > api-endpoints.log 2>&1 &
+          pid=$!
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:5098/api/health -o /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          node .github/scripts/permission-checks.mjs || { cat api-endpoints.log; exit 1; }
+          node .github/scripts/isolation-checks.mjs || { cat api-endpoints.log; exit 1; }
+
+          echo "Again, with Row-Level Security off: the API's own filters, without the net"
+          $SQLCMD -Q "ALTER SECURITY POLICY Security.TenantAccessPolicy WITH (STATE = OFF);"
+          set +e
+          node .github/scripts/isolation-checks.mjs
+          code=$?
+          set -e
+          $SQLCMD -Q "ALTER SECURITY POLICY Security.TenantAccessPolicy WITH (STATE = ON);"
+          [ "$($SQLCMD -Q "SET NOCOUNT ON; SELECT is_enabled FROM sys.security_policies WHERE name = N'TenantAccessPolicy';")" = 1 ]
+          if [ "$code" -ne 0 ]; then cat api-endpoints.log; exit 1; fi
+          kill $pid
+
       # Also the production cookie and HTTPS settings. ASPNETCORE_FORWARDEDHEADERS_ENABLED is
       # what the deploy sets on App Service, so a request with X-Forwarded-Proto: https counts
       # as HTTPS here, the way one that came through Azure's front end does.

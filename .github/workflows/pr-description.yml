@@ -20,6 +20,12 @@ permissions: {}
 jobs:
   no-todo:
     name: PR description has no TODO
+    # Not for Dependabot's pull requests: their descriptions are release notes pasted from other
+    # projects, which can say TODO or carry a task list, and nobody here wrote them. Skipped, not
+    # failed: a skipped job counts as passed where this check is required on main.
+    # The author of the pull request, not whoever pushed last (github.actor), so a commit added
+    # to one of Dependabot's branches doesn't bring the check back.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - name: Look for TODO in the description
