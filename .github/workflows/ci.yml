@@ -1092,6 +1092,9 @@ jobs:
           cat error.json
           [ "$status" = 500 ]
           grep -qi '^content-type: application/problem+json' error-headers.txt
+          # The 500 is written after the response was cleared; the header every response has
+          # must still be on it.
+          grep -qi '^referrer-policy: no-referrer' error-headers.txt
           id=$(jq -r .requestId error.json)
           echo "$id" | grep -qE '^[0-9a-f]{32}$'
           [ "$(jq -r .title error.json)" = "Something went wrong on the server" ]

@@ -110,9 +110,15 @@ public static class Program
     // the reset page, whose address briefly holds a reset token: a link followed from there
     // must not hand the token to the next site in its Referer header. (index.html has the
     // same rule as a meta tag, for the Vite dev server.)
+    // Set as the response starts, not on the way in: the exception middleware above clears
+    // the response before it writes a 500, and a header set here earlier would go with it.
     app.Use((context, next) =>
     {
-      context.Response.Headers["Referrer-Policy"] = "no-referrer";
+      context.Response.OnStarting(() =>
+      {
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        return Task.CompletedTask;
+      });
       return next(context);
     });
 
