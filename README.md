@@ -338,6 +338,49 @@ The API checks itself before it starts and exits with a message naming what to f
 
 In Production it also warns, without stopping, when `CanonicalHost` isn't set or forwarded headers aren't on. Behind a proxy that ends TLS, the second one means no HSTS header, a `500` when the app tries to set a `Secure` cookie, and one rate limit shared by every visitor.
 
+## Security headers and limits
+
+What the API tells the browser about its pages, and the two limits on every request. Built-in pieces again: one middleware of ours, Kestrel's own body limit, and ASP.NET Core's rate limiter.
+
+### Headers
+
+One middleware sets them on every response, pages and API answers and errors alike (`src/Api/Hosting/SecurityHeadersMiddleware.cs`, which says what each is for):
+
+| Header | Value | What it stops |
+| --- | --- | --- |
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | A script, style, image or request that isn't from this site's own files. If markup ever gets injected into a page, the browser still won't run it |
+| `X-Content-Type-Options` | `nosniff` | The browser guessing a file's type, and guessing "script" |
+| `X-Frame-Options` | `DENY` | Another site showing this one in a frame (the policy's `frame-ancestors` says the same; this is for older browsers) |
+| `Referrer-Policy` | `no-referrer` | Telling another site which page a visitor came from |
+| `Permissions-Policy` | camera, geolocation, microphone, payment and USB off | Features the app doesn't use |
+| `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` | `same-origin` | Other sites holding a handle to this window, or loading its responses as their own |
+| `Strict-Transport-Security` | one year, Production only | Plain HTTP. ASP.NET Core's own middleware; no `includeSubDomains` or `preload`, because a fork runs on a domain we know nothing about |
+
+**The policy is strict because the app lets it be.** No `'unsafe-inline'`, no hashes, no nonces, no other origin:
+
+- The one inline script the page had (it applies a saved dark theme before the first paint) is now a file, `src/Web/public/theme.js`. A hash in the policy would have to change every time the script did.
+- React sets styles through the DOM, which a policy allows, and nothing here writes a `style` attribute into markup.
+- Fonts are the system's, and every image is an inline SVG or the site's own favicon.
+
+`default-src 'none'` means anything not listed is refused. When you add something new (a web font, a map, an image from a CDN, an analytics script), it won't load until you add a line for it, and that's the point: the policy is the list of what the page depends on.
+
+**In development the browser talks to Vite, not the API**, so the dev server sends the same policy plus the three things only it needs (`src/Web/src/csp.ts`: an inline script for hot reload, `<style>` elements, and the hot-reload WebSocket). Break the policy while developing and the browser's console says so there, not after a deploy. The policy lives twice, in C# and in that file; a unit test compares them, CI compares the header itself, and the smoke test fails on any violation the browser reports.
+
+### Limits
+
+| Limit | Default | Setting |
+| --- | --- | --- |
+| Request body | 64 KB, then `413` | `RequestLimits__MaxBodyBytes` |
+| Requests per signed-in user, all endpoints | 600 a minute, then `429` with `Retry-After` | `RequestLimits__UserPermitLimit`, `RequestLimits__UserWindowSeconds` |
+| Sign-in attempts per address | 10 a minute | `Auth__SignInPermitLimit` |
+| Password requests per address | 5 a minute | `PasswordReset__PermitLimit` |
+| Demo sandboxes per address | 10 an hour | `Demo__SandboxPermitLimit` |
+
+- **The body limit** is Kestrel's (`MaxRequestBodySize`), lowered from its default of about 30 MB: every body this API takes is a small JSON document. An endpoint that takes uploads raises its own with `[RequestSizeLimit]`.
+- **The per-user limit is a ceiling, not a throttle.** A page load is a handful of requests, so nobody using the app by hand comes near 600 a minute. It's there for a script with a stolen session, or a bug in a loop, which would otherwise have the database to itself. It counts by user id, whatever address the requests come from.
+- **Signed-out requests have no general limit.** The anonymous endpoints that do real work have the per-address limits above; the rest (the page, the health endpoints) are cheap. Stopping a flood before it reaches the app is the job of whatever sits in front of it, which a fork chooses.
+- **The limits are per instance**, in memory. With three instances a user's real ceiling is three times higher. That's fine for limits this loose; a limit that has to be exact across instances needs shared storage, which the starter doesn't have.
+
 ## Testing and CI
 
 Almost every test here runs against the real thing: the real API, a real SQL Server, and for one test a real browser. There are no mocks and no in-memory database, because the bugs this kind of app has live between the layers: a query that forgot its tenant, a role that reaches an endpoint it shouldn't, a migration that breaks the code still running. There is also no .NET test project. The API's tests are scripts that call it over HTTP the way the browser does, which keeps them readable from top to bottom and means a fork can drop any of them by deleting a file and a CI step.
@@ -352,7 +395,8 @@ Almost every test here runs against the real thing: the real API, a real SQL Ser
 | The API, every endpoint at once | Permissions: each endpoint, signed out and as each role, is a 401, a 403 or let in. Tenant isolation: another tenant's id is a 404, and its rows are in none of your lists | [`endpoints.mjs`](.github/scripts/endpoints.mjs) (the table), [`permission-checks.mjs`](.github/scripts/permission-checks.mjs), [`isolation-checks.mjs`](.github/scripts/isolation-checks.mjs) |
 | The database | Row-Level Security on every tenant-owned table, for both logins; the API's login can't change the schema; migrations are idempotent and an edited one is refused; seed reruns cleanly; live-row indexes include `DeletedAt`; cleanup knows every table; the permissions in the database are the ones in the code | [`rls-checks.sh`](.github/scripts/rls-checks.sh) and steps in [`ci.yml`](.github/workflows/ci.yml) |
 | Upgrades | A database made by an earlier step's code, migrated by this one, with the old API still running against the new schema as it does during a deploy | Steps in `ci.yml`, one per step that changed the schema (7, 8, 11, 12) |
-| Production mode | The API serving the React build: deep links, real 404s, `__Host-` cookies, HSTS, sandboxes and email off by default, the health probes, JSON logs | A step in `ci.yml`, with curl |
+| Production mode | The API serving the React build: deep links, real 404s, `__Host-` cookies, HSTS, the security headers on every kind of response, sandboxes and email off by default, the health probes, JSON logs | A step in `ci.yml`, with curl |
+| Limits | A body over 64 KB is a `413`; a user past the per-user limit gets `429` while another user and signed-out requests carry on | A step in `ci.yml` |
 | Failures | A setting that can't work stops the start; an abandoned request isn't logged as an error; with SQL Server stopped, a `500` with a request id and one matching log line, liveness `200`, readiness `503` | The last step of the `dotnet` job, which stops the database |
 | The whole app, in a browser | One happy path, start to finish (below) | [`src/Web/e2e/smoke.spec.ts`](src/Web/e2e/smoke.spec.ts), with Playwright: `npm run test:e2e` |
 
@@ -385,9 +429,9 @@ On every pull request, side by side:
 | `codeql (csharp)`, `codeql (javascript-typescript)`, `codeql (actions)` | Code scanning (see "Security checks") | 1.5 min |
 | `PR description has no TODO` | The description is finished: no TODO, no unchecked box. Skipped for Dependabot's pull requests | 5 s |
 
-On `main`, the same checks run again on the merged commit, and when `dotnet` and `web` pass, `deploy` ships it: build, migrate, the API's login, app settings, zip deploy, then a health check that has to see the new commit answering (see "Deploying"). Once a week CodeQL runs on unchanged code, and Dependabot opens its update pull requests, which go through the same checks.
+On `main`, the same checks run again on the merged commit, and when `dotnet`, `web` and `e2e` pass, `deploy` ships it: build, migrate, the API's login, app settings, zip deploy, then a health check that has to see the new commit answering (see "Deploying"). Once a week CodeQL runs on unchanged code, and Dependabot opens its update pull requests, which go through the same checks.
 
-**Required on `main`:** `dotnet`, `web`, the three `codeql` checks, and `PR description has no TODO`, with the branch up to date. `e2e` runs on every pull request and isn't required yet; it will be once it has a few weeks of green runs behind it.
+**Required on `main`:** `dotnet`, `web`, `e2e`, the three `codeql` checks, and `PR description has no TODO`, with the branch up to date.
 
 **Forked the starter?** Required checks are a repository setting, and settings don't come with a fork. Until you set them, a pull request can merge with a failing check. In your fork: **Settings > Rules > Rulesets > New branch ruleset**, target the default branch, turn on "Require a pull request before merging" and "Require status checks to pass", and add the checks above by name (they appear in the list after their first run).
 

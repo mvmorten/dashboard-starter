@@ -64,6 +64,18 @@ public sealed class UnhandledExceptionMiddleware
         context.Response.StatusCode = ClientClosedRequest;
       }
     }
+    catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
+    {
+      // The request itself is the problem, and Kestrel says which: most often a body over
+      // the size limit (413, Program.cs). That's the caller's mistake, so it gets the status
+      // Kestrel chose and one information line, not a 500 and a stack trace.
+      _logger.LogInformation("Refused a request to {Endpoint} with status {Status}.", EndpointName(context), exception.StatusCode);
+      context.Response.Clear();
+      await ProblemResponses.WriteAsync(
+        context,
+        exception.StatusCode,
+        exception.StatusCode == StatusCodes.Status413PayloadTooLarge ? "The request is too large" : "The request couldn't be read");
+    }
     catch (Exception exception)
     {
       string requestId = RequestId.Of(context);

@@ -31,6 +31,19 @@ async function customerCount(page: Page): Promise<number> {
   return Number(text.replaceAll(",", ""));
 }
 
+// What the browser refused under the Content-Security-Policy (the dev server sends the
+// deployed policy plus its own needs: src/csp.ts). Chromium reports each refusal in the
+// console; each test ends by checking there were none.
+function policyViolations(page: Page): string[] {
+  const violations: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy")) {
+      violations.push(message.text());
+    }
+  });
+  return violations;
+}
+
 async function signOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: /^Account:/ }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -40,6 +53,7 @@ async function signOut(page: Page): Promise<void> {
 test("sign in, add and edit a customer, see it in the audit log and on the dashboard", async ({
   page,
 }) => {
+  const violations = policyViolations(page);
   const name = `Smoke Test ${run}`;
 
   await test.step("a signed-out visitor is sent to sign in, and back afterwards", async () => {
@@ -150,11 +164,14 @@ test("sign in, add and edit a customer, see it in the audit log and on the dashb
     await page.goto("/customers");
     await expect(page).toHaveURL(/\/sign-in/);
   });
+
+  expect(violations).toEqual([]);
 });
 
 test("try the demo, change something, sign out, and the sandbox is gone", async ({
   page,
 }) => {
+  const violations = policyViolations(page);
   await page.goto("/sign-in");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
@@ -227,4 +244,6 @@ test("try the demo, change something, sign out, and the sandbox is gone", async 
   await test.step("sign out of that one too", async () => {
     await signOut(page);
   });
+
+  expect(violations).toEqual([]);
 });

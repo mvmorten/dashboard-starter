@@ -33,6 +33,7 @@ public sealed class SettingsCheck
   private readonly AuthOptions _auth;
   private readonly PasswordResetOptions _passwordReset;
   private readonly DemoOptions _demo;
+  private readonly RequestLimitOptions _requestLimits;
   private readonly IConfiguration _configuration;
   private readonly IHostEnvironment _environment;
   private readonly ILogger<SettingsCheck> _logger;
@@ -41,6 +42,7 @@ public sealed class SettingsCheck
     IOptions<AuthOptions> auth,
     IOptions<PasswordResetOptions> passwordReset,
     IOptions<DemoOptions> demo,
+    IOptions<RequestLimitOptions> requestLimits,
     IConfiguration configuration,
     IHostEnvironment environment,
     ILogger<SettingsCheck> logger)
@@ -48,6 +50,7 @@ public sealed class SettingsCheck
     _auth = auth.Value;
     _passwordReset = passwordReset.Value;
     _demo = demo.Value;
+    _requestLimits = requestLimits.Value;
     _configuration = configuration;
     _environment = environment;
     _logger = logger;
@@ -56,7 +59,7 @@ public sealed class SettingsCheck
   /// <summary>Returns true if the app can start.</summary>
   public bool Run()
   {
-    IReadOnlyList<string> problems = Problems(_auth, _passwordReset, _demo);
+    IReadOnlyList<string> problems = Problems(_auth, _passwordReset, _demo, _requestLimits);
     foreach (string problem in problems)
     {
       _logger.LogCritical("A setting can't work: {Problem}", problem);
@@ -79,7 +82,11 @@ public sealed class SettingsCheck
   /// One line per setting that can't work, naming it the way an environment variable does
   /// (Auth__SessionHours). Empty when everything is fine.
   /// </summary>
-  public static IReadOnlyList<string> Problems(AuthOptions auth, PasswordResetOptions passwordReset, DemoOptions demo)
+  public static IReadOnlyList<string> Problems(
+    AuthOptions auth,
+    PasswordResetOptions passwordReset,
+    DemoOptions demo,
+    RequestLimitOptions requestLimits)
   {
     List<string> problems = [];
 
@@ -105,6 +112,16 @@ public sealed class SettingsCheck
     if (demo.CleanupInterval <= TimeSpan.Zero)
     {
       problems.Add($"Demo__CleanupInterval is {demo.CleanupInterval}. It must be longer than zero, such as 01:00:00.");
+    }
+
+    AtLeastOne(problems, "RequestLimits__UserPermitLimit", requestLimits.UserPermitLimit);
+    AtLeastOne(problems, "RequestLimits__UserWindowSeconds", requestLimits.UserWindowSeconds);
+
+    // Small enough to refuse the app's own forms is a setting that can't work either: the
+    // largest body is a customer with 2,000 characters of notes, a few kilobytes as JSON.
+    if (requestLimits.MaxBodyBytes < 16 * 1024)
+    {
+      problems.Add($"RequestLimits__MaxBodyBytes is {requestLimits.MaxBodyBytes}. It must be 16384 (16 KB) or more.");
     }
 
     return problems;

@@ -15,6 +15,7 @@ using DashboardStarter.Db.Authorization;
 using DashboardStarter.Db.Passwords;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
@@ -56,8 +57,17 @@ public static class Program
     // appsettings.json; readable text in appsettings.Development.json.
     builder.Logging.Configure(options => options.ActivityTrackingOptions = ActivityTrackingOptions.TraceId);
 
+    IConfigurationSection limitsSection = builder.Configuration.GetSection(RequestLimitOptions.SectionName);
+    RequestLimitOptions requestLimits = limitsSection.Get<RequestLimitOptions>() ?? new RequestLimitOptions();
+    builder.Services.Configure<RequestLimitOptions>(limitsSection);
+
+    // Kestrel stops reading a body past this size and the request fails with a 413
+    // (UnhandledExceptionMiddleware turns that into the API's usual error shape). Every body
+    // this API takes is a small JSON document; see RequestLimitOptions for the number.
+    builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = requestLimits.MaxBodyBytes);
+
     DemoOptions demo = AddDemoSandboxes(builder);
-    AddAuthentication(builder, demo);
+    AddAuthentication(builder, demo, requestLimits);
     DataProtectionSetup.AddDataProtectionKeys(builder.Services, builder.Configuration);
     EmailSetup.AddEmail(builder.Services, builder.Configuration, builder.Environment);
 
@@ -106,21 +116,9 @@ public static class Program
       app.UseHsts();
     }
 
-    // No page of this app tells another site where the visitor came from. It matters most on
-    // the reset page, whose address briefly holds a reset token: a link followed from there
-    // must not hand the token to the next site in its Referer header. (index.html has the
-    // same rule as a meta tag, for the Vite dev server.)
-    // Set as the response starts, not on the way in: the exception middleware above clears
-    // the response before it writes a 500, and a header set here earlier would go with it.
-    app.Use((context, next) =>
-    {
-      context.Response.OnStarting(() =>
-      {
-        context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        return Task.CompletedTask;
-      });
-      return next(context);
-    });
+    // The Content-Security-Policy, Referrer-Policy and the rest, on every response: pages,
+    // files, API answers and the 500 above (see SecurityHeadersMiddleware for each one).
+    app.UseMiddleware<SecurityHeadersMiddleware>();
 
     // Production: one host name for the whole site (see CanonicalHostMiddleware).
     // Empty in Development, so nothing is redirected locally.
@@ -192,7 +190,7 @@ public static class Program
   /// Cookie sign-in with our own user tables (no ASP.NET Core Identity), the session check,
   /// password hashing, antiforgery, password reset, and the rate limits.
   /// </summary>
-  private static void AddAuthentication(WebApplicationBuilder builder, DemoOptions demo)
+  private static void AddAuthentication(WebApplicationBuilder builder, DemoOptions demo, RequestLimitOptions requestLimits)
   {
     IConfigurationSection authSection = builder.Configuration.GetSection(AuthOptions.SectionName);
     AuthOptions authOptions = authSection.Get<AuthOptions>() ?? new AuthOptions();
@@ -274,11 +272,13 @@ public static class Program
 
         // Say which limit was hit: the password pages shouldn't talk about sign-in attempts.
         string? policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
+        // An endpoint with no policy of its own was stopped by the per-user limit below.
         (string title, string detail) = policy switch
         {
+          SignInRateLimit.PolicyName => ("Too many sign-in attempts", "Wait a minute, then try again."),
           PasswordResetOptions.RateLimitPolicyName => ("Too many password requests", "Wait a minute, then try again."),
           DemoController.RateLimitPolicyName => ("Too many demos started from here", "Wait a while, then try again."),
-          _ => ("Too many sign-in attempts", "Wait a minute, then try again."),
+          _ => ("Too many requests", "Wait a minute, then try again."),
         };
 
         return new ValueTask(ProblemResponses.WriteAsync(
@@ -287,6 +287,31 @@ public static class Program
           title,
           detail));
       };
+
+      // Every signed-in request counts against its user, whatever the endpoint and whichever
+      // address it comes from. One generous number (RequestLimitOptions): it isn't there to
+      // shape normal use, only to stop one session from hammering the database. Signed-out
+      // requests aren't counted here: the anonymous endpoints that do work (sign-in, password
+      // reset, "Try the demo") have the per-address policies below, and the rest are cheap.
+      // Per instance, like the others: with several instances the real limit is that many
+      // times higher, which is fine for a ceiling this loose.
+      options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+      {
+        int? userId = AuthClaims.GetUserId(httpContext.User);
+        if (userId is null)
+        {
+          return RateLimitPartition.GetNoLimiter("signed-out");
+        }
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+          "user:" + userId.Value.ToString(CultureInfo.InvariantCulture),
+          _ => new FixedWindowRateLimiterOptions
+          {
+            PermitLimit = requestLimits.UserPermitLimit,
+            Window = TimeSpan.FromSeconds(requestLimits.UserWindowSeconds),
+            QueueLimit = 0,
+          });
+      });
 
       options.AddPolicy(SignInRateLimit.PolicyName, httpContext => RateLimitPartition.GetFixedWindowLimiter(
         SignInRateLimit.PartitionKey(httpContext),

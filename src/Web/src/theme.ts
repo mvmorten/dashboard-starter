@@ -2,8 +2,9 @@
 // Saved in localStorage under one key and applied as a data-theme attribute on <html>;
 // "system" means no attribute. The CSS that reacts to it is in styles/tokens.css.
 //
-// The same read-and-apply logic also runs as a tiny inline script in index.html, before the
-// first paint, so a dark-theme user never sees a white flash. Keep the two in step.
+// The same read-and-apply logic also runs as a tiny script of its own (public/theme.js, loaded
+// by index.html), before the first paint, so a dark-theme user never sees a white flash. Keep
+// the two in step.
 
 export type Theme = "system" | "light" | "dark";
 
