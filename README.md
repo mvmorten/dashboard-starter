@@ -391,7 +391,9 @@ Each milestone above gets its own post covering what was built, the tradeoffs, a
 | 10 | [The Data Grid: Sorting, Filters, and Columns, Built by Hand](https://mvmorten.com/projects/dashboard-starter/the-data-grid) | [v0.10](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.10) | Published |
 | 11 | [Forms Without a Form Library](https://mvmorten.com/projects/dashboard-starter/forms) | [v0.11](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.11) | Published |
 | 12 | [Who Changed What: The Audit Log](https://mvmorten.com/projects/dashboard-starter/audit-log) | [v0.12](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.12) | Published |
-| 13 | Dashboard home | v0.13 | Planned |
+| 13 | [The Dashboard Home](https://mvmorten.com/projects/dashboard-starter/dashboard-home) | [v0.13](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.13) | Published |
+| 14 | Testing and CI | v0.14 | Planned |
+| 15 | Production hardening | v0.15 | Planned |
 | ... | More to come | | |
 
 ## Getting started
