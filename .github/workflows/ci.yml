@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       sqlserver:
-        # Same image as docker-compose.yml. Change both together.
+        # Same image as docker-compose.yml and the e2e job below. Change all three together.
         image: mcr.microsoft.com/mssql/server:2025-CU9-ubuntu-24.04
         env:
           ACCEPT_EULA: "Y"
@@ -1045,6 +1045,102 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+
+  # The end-to-end smoke test (src/Web/e2e/smoke.spec.ts, with Playwright): one happy path in a
+  # real browser. Sign in as seed's local account, add and edit a customer, see it in the audit
+  # log and on the dashboard; then "Try the demo", change something, sign out, and a new demo
+  # doesn't have the change.
+  #
+  # It runs against what a developer runs: the Vite dev server in front of the API in
+  # Development (so sandboxes are on), with its own SQL Server. Playwright starts both servers
+  # (playwright.config.ts). The API connects as the admin here, as it does on a laptop; the
+  # dotnet job is where it runs as its own login.
+  #
+  # Its own job, next to dotnet and web, so a pull request waits no longer than before.
+  # Not needed by deploy yet: it becomes a required check in step 15, once it has a record.
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    services:
+      sqlserver:
+        # Same image as docker-compose.yml and the dotnet job. Change all three together.
+        image: mcr.microsoft.com/mssql/server:2025-CU9-ubuntu-24.04
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          # The dev-only password from .env.example, as in the dotnet job.
+          MSSQL_SA_PASSWORD: LocalDevOnly!ChangeMe1
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P $MSSQL_SA_PASSWORD -C -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 20s
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/Web/package-lock.json
+
+      # Debug, the configuration "dotnet run" uses, so Playwright's "dotnet run --project ../Api"
+      # finds it built and starts at once.
+      - name: Build
+        run: dotnet build
+
+      - name: Migrate and seed
+        run: |
+          dotnet run --no-build --project src/Db -- migrate
+          dotnet run --no-build --project src/Db -- seed
+
+      - name: Install the front end's packages
+        working-directory: src/Web
+        run: npm ci
+
+      # The browser is a download of its own (about 100 MB), tied to the Playwright version:
+      # each version drives one exact Chromium build. Cached under that version, so it's only
+      # downloaded again when Dependabot bumps Playwright.
+      - name: Playwright version
+        id: playwright
+        working-directory: src/Web
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the browser
+        id: browser-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # Chromium only, and only its headless build: the test never opens a window.
+      - name: Download the browser
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        working-directory: src/Web
+        run: npx playwright install --only-shell chromium
+
+      - name: Smoke test
+        working-directory: src/Web
+        run: npm run test:e2e
+
+      # A trace and a screenshot of the step that failed (playwright.config.ts keeps them only
+      # on failure). Download the artifact from the run's page, then:
+      #   npx playwright show-trace <folder>/trace.zip
+      - name: Upload the trace and screenshot
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results
+          path: src/Web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # Ships main to Azure once both checks pass (.github/workflows/deploy.yml).
   # Runs on a push to main, or a manual run of CI on main. Skipped on pull requests, and

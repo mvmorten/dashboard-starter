@@ -286,6 +286,110 @@ The demo sandbox cleanup (see "Demo sandboxes") is the starter's one background 
 - **Seeing a run locally:** the job runs once when the API starts, so there's always one. To watch more, start the API with `Demo__CleanupInterval=00:00:10` set.
 - **Recording your own job** is one call at the end of a run and one in its `catch`: `JobRuns.RecordAsync(connection, "MyJob", startedAt, new { sent = 12 }, error, cancellationToken)` (`src/Api/Jobs/JobRuns.cs`; `SandboxCleanup` is the one to copy). Then add it to `DashboardController.Jobs`. If its summary says anything about one tenant's data, give that endpoint a permission, or give the job a tenant-owned table of its own.
 
+## Testing and CI
+
+Almost every test here runs against the real thing: the real API, a real SQL Server, and for one test a real browser. There are no mocks and no in-memory database, because the bugs this kind of app has live between the layers: a query that forgot its tenant, a role that reaches an endpoint it shouldn't, a migration that breaks the code still running. There is also no .NET test project. The API's tests are scripts that call it over HTTP the way the browser does, which keeps them readable from top to bottom and means a fork can drop any of them by deleting a file and a CI step.
+
+### What's tested, and where
+
+| Layer | What it covers | Where |
+| --- | --- | --- |
+| Front-end logic | The field rules, the three-way merge, the grid's URL state and columns, the chart's arithmetic, the audit log's wording, `can()` and the permission names, dates, the menus' arrow keys, API errors | `src/Web/src/**/*.test.ts`, next to the code. Node's own test runner: `npm test` |
+| Rules the form and the API share | The same cases against both copies of each rule, message for message | `customers/rule-cases.json`, `auth/password-cases.json`; `npm test` and [`rule-cases.mjs`](.github/scripts/rule-cases.mjs) |
+| The API, one feature at a time | Sign-in and lockout, password reset, roles and the last-admin rule, Customers (paging, search, every sort, conflicts, soft delete), the audit log, the dashboard and job runs, demo sandboxes and their cleanup | [`.github/scripts/*-checks.sh`](.github/scripts): `auth`, `password`, `role`, `customer`, `audit`, `dashboard`, `sandbox` |
+| The API, every endpoint at once | Permissions: each endpoint, signed out and as each role, is a 401, a 403 or let in. Tenant isolation: another tenant's id is a 404, and its rows are in none of your lists | [`endpoints.mjs`](.github/scripts/endpoints.mjs) (the table), [`permission-checks.mjs`](.github/scripts/permission-checks.mjs), [`isolation-checks.mjs`](.github/scripts/isolation-checks.mjs) |
+| The database | Row-Level Security on every tenant-owned table, for both logins; the API's login can't change the schema; migrations are idempotent and an edited one is refused; seed reruns cleanly; live-row indexes include `DeletedAt`; cleanup knows every table; the permissions in the database are the ones in the code | [`rls-checks.sh`](.github/scripts/rls-checks.sh) and steps in [`ci.yml`](.github/workflows/ci.yml) |
+| Upgrades | A database made by an earlier step's code, migrated by this one, with the old API still running against the new schema as it does during a deploy | Steps in `ci.yml`, one per step that changed the schema (7, 8, 11, 12) |
+| Production mode | The API serving the React build: deep links, real 404s, `__Host-` cookies, HSTS, sandboxes and email off by default | A step in `ci.yml`, with curl |
+| The whole app, in a browser | One happy path, start to finish (below) | [`src/Web/e2e/smoke.spec.ts`](src/Web/e2e/smoke.spec.ts), with Playwright: `npm run test:e2e` |
+
+The isolation suite runs twice in CI, the second time with the Row-Level Security policy switched off. With the policy on, a query that forgot its own `TenantId = @TenantId` still answers 404, because the policy hides the row: the test can't see the mistake. Only without the net does it show that the API's own filters hold.
+
+### The smoke test
+
+One test file, two paths, about five seconds:
+
+1. Sign in as the seeded admin, switch to the tenant where it's an Admin, add a customer, edit it, find both changes in the audit log, see the dashboard count one more customer, delete it, sign out.
+2. "Try the demo", rename a customer, sign out. The pages are behind sign-in again, and a new demo starts from the sample data without the change.
+
+It runs against what you run while developing: the Vite dev server in front of the API in Development, with the database from `docker compose`. Not the production build (CI checks that with curl) and never the live site. Playwright starts both servers itself, or uses the ones you already have running.
+
+Everything on a page is found the way a screen reader finds it, by role and by label (`getByRole("button", { name: "Add customer" })`), never by CSS class or test id. A test that passes also says the control has a name, and restyling a page doesn't break it.
+
+When it fails in CI, the run has an artifact, `e2e-test-results`, with a screenshot and a trace of the failed test: every step, the page at each one, and the network calls. Open it with `npx playwright show-trace trace.zip`.
+
+It's one path on purpose. A browser test is the slowest and most brittle kind, and nearly everything it could check is checked faster and closer to the code by the rows above it. **Grow it into a suite when** a bug gets through that only a browser could have caught (focus, a dialog, something that depends on two pages in a row), or when you add a flow people's work depends on, such as a checkout or an import. Add the path that would have caught it, not a page-by-page tour.
+
+### What CI runs
+
+On every pull request, side by side:
+
+| Check | What it is | Takes about |
+| --- | --- | --- |
+| `dotnet` | Builds with warnings as errors, then every API, database and upgrade check above, in one job against one SQL Server | 5.5 min |
+| `web` | ESLint, Prettier, `npm test`, type-check and build | 30 s |
+| `e2e` | The smoke test | E2E_TIME |
+| `codeql (csharp)`, `codeql (javascript-typescript)`, `codeql (actions)` | Code scanning (see "Security checks") | 1.5 min |
+| `PR description has no TODO` | The description is finished: no TODO, no unchecked box. Skipped for Dependabot's pull requests | 5 s |
+
+On `main`, the same checks run again on the merged commit, and when `dotnet` and `web` pass, `deploy` ships it: build, migrate, the API's login, app settings, zip deploy, then a health check that has to see the new commit answering (see "Deploying"). Once a week CodeQL runs on unchanged code, and Dependabot opens its update pull requests, which go through the same checks.
+
+**Required on `main`:** `dotnet`, `web`, the three `codeql` checks, and `PR description has no TODO`, with the branch up to date. `e2e` runs on every pull request and isn't required yet; it will be once it has a few weeks of green runs behind it.
+
+**Forked the starter?** Required checks are a repository setting, and settings don't come with a fork. Until you set them, a pull request can merge with a failing check. In your fork: **Settings > Rules > Rulesets > New branch ruleset**, target the default branch, turn on "Require a pull request before merging" and "Require status checks to pass", and add the checks above by name (they appear in the list after their first run).
+
+**Dependabot watches** NuGet packages, npm packages (Playwright included; the browser it downloads follows its version), the GitHub Actions the workflows use, and the .NET SDK version in `global.json`. It doesn't watch the SQL Server image, which is named in `docker-compose.yml` and twice in `ci.yml` and has to change in all three together.
+
+### Adding a test when you add something
+
+- **An endpoint:** a row in [`endpoints.mjs`](.github/scripts/endpoints.mjs) saying what it needs and whose rows it works on. CI fails without it. If it takes an id, both suites now cover it. If it returns a tenant's rows, add a check to `lists` in `isolation-checks.mjs`.
+- **A permission:** the constant in `Permissions.cs`, a migration granting it, the name in `src/Web/src/auth/can.ts` (a test compares the two files), and the role lists at the top of `permission-checks.mjs`. The suite fails until an endpoint row needs it.
+- **An entity (a tenant-owned table):** its lines in the Row-Level Security script and its place in `SandboxCleanup`; CI and the API's startup check fail without them. Then rows in `endpoints.mjs`, a case in `audit-checks.sh` if its writes are audited, and its own `<entity>-checks.sh` for what's particular to it. Copy the parts of `customer-checks.sh` that apply.
+- **A field rule:** both copies of the rule, and a case in the shared JSON file.
+- **Logic in the front end:** a pure module with no imports and a `*.test.ts` next to it. If the logic sits in a component, move it out first.
+
+### Running it locally
+
+There isn't one command for everything, and it's worth knowing why: the `dotnet` job is a sequence that starts from an empty database and where later checks use what earlier ones left behind. CI is the place that runs it whole. Locally, there are three levels:
+
+```
+# 1. No database needed: seconds.
+dotnet build
+cd src/Web
+npm run lint && npm run format:check && npm test && npm run build
+
+# 2. The smoke test. Needs the database from "Getting started" (docker compose up, migrate, seed).
+npx playwright install --only-shell chromium     # once, and after a Playwright update
+npm run test:e2e
+
+# 3. One API check, against the API you have running. Each script's first lines say
+#    which users it expects and how to start it.
+BASE=http://localhost:5080 node .github/scripts/permission-checks.mjs
+```
+
+The `.mjs` checks need only Node. The `.sh` ones need bash, curl, `jq` and Docker (on Windows: Git Bash, with the two settings named at the top of each script).
+
+### What isn't tested, on purpose
+
+- **No coverage target, and no badge.** A number rewards tests that execute lines over tests that would catch a bug. The question asked here was "what would a fork expect to be safe?", and the answer is the table above.
+- **No snapshot tests.** A snapshot fails on every change to the markup and says nothing about whether the change was wrong, so it gets updated without being read.
+- **No tests of React components on their own.** That needs a browser stand-in (jsdom) and a testing library, two dependencies, to test markup. The logic is kept out of components and tested as plain functions; the components are covered only by the smoke test's one path.
+- **No load or performance tests.** The Customers list was measured by hand with 100,000 rows (migrations 0021 to 0023 have the numbers). Nothing reruns that.
+- **No screen reader pass yet.** The smoke test finding controls by role and name is a floor, not a review with a real screen reader.
+- **One browser.** Chromium only.
+- **Not the real email service.** Tests read the files Development writes to `.dev-mail/`. `ResendEmailSender` is one POST, and the deploy checks the sender's DNS records, but no test sends a real email.
+- **Not the deploy itself.** It's proven by running: the health check after each deploy has to see the new commit.
+
+### When to add an xUnit project
+
+The scripts work because this app's logic is mostly "run this query for this tenant", which is only worth testing against a real database. Add a test project when you have logic that isn't:
+
+- **Domain rules with many cases**, such as pricing, proration, scheduling or a state machine. Hundreds of cases through HTTP are slow and hide the rule being tested; as unit tests they run in milliseconds and read like a specification.
+- **Code that's hard to reach from outside**: a retry policy, a parser, date arithmetic around daylight saving.
+- **A background job's decisions**, apart from the job running.
+
+Start with xUnit and nothing else, test the pure classes directly, and leave the scripts to do what they do. If you reach for `WebApplicationFactory` and a fake database to test an endpoint, that's a sign the test belongs with the scripts.
+
 ## Code conventions
 
 Mostly style, written down so contributors know what to expect. Enforced by `.editorconfig`, ESLint, and Prettier rather than code review.
@@ -330,6 +434,7 @@ It's a principle, loosely held: it guides the decision, it doesn't rule out good
 | `globals` | Front end, dev | Tells ESLint which browser globals exist (`window`, `document`), so they aren't flagged as undefined. |
 | `prettier` | Front end, dev | Formatting, so style never comes up in review. Pinned to an exact version, because formatting can change between releases. |
 | `eslint-config-prettier` | Front end, dev | Turns off ESLint rules that would fight Prettier's formatting. |
+| `@playwright/test` | Front end, dev | Drives a real browser for the one end-to-end smoke test (`src/Web/e2e`). Nothing built in can do that: Node's test runner has no browser, and the bugs this test is for (the pieces not working together) only show in one. Apache-2.0, from Microsoft. About 19 MB of packages, plus a headless Chromium it downloads separately (about 100 MB compressed, cached in CI and outside the repo). Test tooling only: nothing of it is in the build. |
 
 "Dev" packages are build and editor tooling; they aren't shipped to the browser.
 
@@ -355,7 +460,7 @@ The goal is the 80% every dashboard app needs on day one:
 - [x] Audit log of who changed what
 - [x] Dashboard home with KPI cards and a chart, from real data
 - [ ] Error handling, logging, and health checks
-- [ ] Automated tests for API and UI
+- [x] Automated tests for API and UI
 - [x] CI pipeline and a documented deployment path, with a live demo deployed on every merge
 
 ## How we work
@@ -484,7 +589,7 @@ For the API you can use a user secret instead: `dotnet user-secrets set "Connect
 /sql                 schema scripts (see "Schema scripts" above)
 /src/Db              the Db runner: `migrate`, `seed`, `app-user`, and the account commands (`create-user`, `set-password`, `set-role`)
 /src/Api             ASP.NET Core Web API (controllers)
-/src/Web             React + TypeScript front end (Vite)
+/src/Web             React + TypeScript front end (Vite); e2e/ has the browser smoke test
 /infra              Bicep for the Azure resources (see docs/deploy-azure.md)
 /docs                deployment guide, and screenshots used in this README
 /.vscode             launch configurations for VS Code (optional)
@@ -504,7 +609,7 @@ npm test                     # unit tests, with Node's test runner
 npm run build                # type-check and build
 ```
 
-CI also runs the API against a real SQL Server and checks sign-in end to end with curl: wrong passwords, lockout, antiforgery, switching tenants, and sessions ending after a password change. The script is [`.github/scripts/auth-checks.sh`](.github/scripts/auth-checks.sh). A second script, [`.github/scripts/password-checks.sh`](.github/scripts/password-checks.sh), does the same for password reset and change password: one answer for every address, emails only to real accounts (read from `.dev-mail/`), links that work once and expire, sessions that end, the hourly email cap, and the password rules. A third, [`.github/scripts/sandbox-checks.sh`](.github/scripts/sandbox-checks.sh), covers demo sandboxes: what one contains, that two can't see each other, expiry, cleanup removing exactly a sandbox's rows, and the cleanup lock. [`.github/scripts/customer-checks.sh`](.github/scripts/customer-checks.sh) covers the Customers API: each role's permissions, validation, paging and search escaping, 409 with the current record, soft delete on every endpoint, tenant isolation, and the demo row cap. [`.github/scripts/audit-checks.sh`](.github/scripts/audit-checks.sh) covers the audit log: one entry per write with the right user and fields, nothing for a refused or unchanged save, a failed entry rolling its change back, restore, the history and audit reads, and that the API's login can't update or delete entries. [`.github/scripts/rule-cases.mjs`](.github/scripts/rule-cases.mjs) runs the forms' shared rule cases against the API (see "Forms"). [`.github/scripts/rls-checks.sh`](.github/scripts/rls-checks.sh) checks Row-Level Security straight in SQL Server: the policy covers every table with a `TenantId`, no tenant means no rows, and one tenant can't read or write another's, as the API's login and as the admin. [`.github/scripts/dashboard-checks.sh`](.github/scripts/dashboard-checks.sh) covers the dashboard home: the counts and the chart for a known tenant, deleted customers left out, days in the viewer's time zone, each role's sections, tenant isolation, and the background job's runs (recorded, skipped, failed, pruned). Two more scripts work from one table of every endpoint, [`.github/scripts/endpoints.mjs`](.github/scripts/endpoints.mjs): [`permission-checks.mjs`](.github/scripts/permission-checks.mjs) calls each endpoint signed out and as each role and expects 401, 403 or in, exactly as the role's permissions say, and [`isolation-checks.mjs`](.github/scripts/isolation-checks.mjs) asks for one tenant's ids from another and expects a 404 every time, with none of its rows in the other's lists or numbers. Both read the controllers first and fail when an endpoint has no row in the table, so a new endpoint gets a row there before it can merge. CI also checks the sandbox limits, that cleanup knows every table, that nothing is recorded with sandboxes off, the upgrade from step 7's shared demo account, from step 8, from step 11 and from step 12, and that `-- for-each-tenant` data migrations reach every tenant. They all run locally too (see the comments at their tops).
+CI runs a good deal more than that against a real SQL Server and a real browser: every API, database and upgrade check, and one end-to-end smoke test. What each covers, how to run them locally, and how to add one are in [Testing and CI](#testing-and-ci).
 
 ### Security checks
 

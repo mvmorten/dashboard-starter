@@ -15,6 +15,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# Playwright: traces and screenshots of failed smoke tests (src/Web/e2e)
+test-results/
+
 # Editors and OS
 .idea/
 .vscode/*
