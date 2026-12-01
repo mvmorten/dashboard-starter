@@ -70,6 +70,7 @@ public static class Program
     AddAuthentication(builder, demo, requestLimits);
     DataProtectionSetup.AddDataProtectionKeys(builder.Services, builder.Configuration);
     EmailSetup.AddEmail(builder.Services, builder.Configuration, builder.Environment);
+    TelemetrySetup.AddTelemetry(builder.Services, builder.Configuration);
 
     // Every POST, PUT, PATCH, and DELETE to a controller needs a valid antiforgery token;
     // GET, HEAD, OPTIONS, and TRACE don't. One filter for all actions, so a new endpoint
@@ -94,6 +95,7 @@ public static class Program
       && await app.Services.GetRequiredService<StartupSchemaCheck>().RunAsync()
       && app.Services.GetRequiredService<DataProtectionCheck>().Run()
       && app.Services.GetRequiredService<EmailCheck>().Run()
+      && app.Services.GetRequiredService<TelemetryCheck>().Run()
       && (!demo.SandboxesEnabled || await app.Services.GetRequiredService<SandboxCleanup>().CheckCoverageAsync());
     if (!canStart)
     {

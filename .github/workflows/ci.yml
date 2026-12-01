@@ -1070,6 +1070,73 @@ jobs:
           fi
           echo "$output" | grep -q "edited after it was applied"
 
+      # Step 15: OpenTelemetry (src/Api/Hosting/TelemetrySetup.cs). Off unless
+      # OTEL_EXPORTER_OTLP_ENDPOINT is set: the Production API above ran without it and said so.
+      # An address that can't be one stops the start. With it set, the API sends traces and
+      # metrics over OTLP to a stand-in collector (otlp-receiver.mjs), which keeps what
+      # arrives. A request with a search term and a signed-in user must leave the route, the
+      # SQL text and "Redacted" in the traces, and must not leave the search term, the
+      # password or the email address. The health endpoints aren't traced.
+      - name: Telemetry (off by default; on, nothing a visitor typed is in a trace)
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+          BASE: http://localhost:5096
+        run: |
+          [ "$(jq -s '[.[] | select(.Message | startswith("Telemetry: off."))] | length' api-prod.log)" = 1 ]
+
+          set +e
+          OTEL_EXPORTER_OTLP_ENDPOINT=collector timeout 60 dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5096 > api-otel-bad.log 2>&1
+          code=$?
+          set -e
+          cat api-otel-bad.log
+          [ "$code" = 1 ]
+          grep -q 'OTEL_EXPORTER_OTLP_ENDPOINT must be an http or https address' api-otel-bad.log
+
+          node .github/scripts/otlp-receiver.mjs otlp 4318 &
+          receiver=$!
+          # http/protobuf, because the stand-in speaks HTTP (the default is gRPC). The two
+          # intervals make the exporters send within a second or two instead of up to a minute.
+          OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+            OTEL_BSP_SCHEDULE_DELAY=500 OTEL_METRIC_EXPORT_INTERVAL=2000 \
+            dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5096 > api-otel.log 2>&1 &
+          pid=$!
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:5096/api/health -o /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          grep -q 'Telemetry: sending traces and metrics over OTLP to localhost.' api-otel.log
+
+          source .github/scripts/lib.sh
+          expect "$(sign_in "$work/admin" cadmin@example.com a-long-enough-password)" 200
+          expect "$(status "$work/admin" "$BASE/api/customers?search=zebra-secret-value")" 200
+          expect "$(status "$work/admin" "$BASE/api/health/ready")" 200
+
+          for attempt in $(seq 1 30); do
+            if grep -a -q 'api/customers' otlp/traces.bin 2> /dev/null && grep -a -q 'http.server.request.duration' otlp/metrics.bin 2> /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          kill $pid $receiver
+
+          has() { grep -a -q -F -- "$1" "$2" || { echo "Expected to find '$1' in $2."; exit 1; }; }
+          lacks() { if grep -a -q -F -- "$1" "$2"; then echo "'$1' must not be in $2."; exit 1; fi; }
+          has 'api/customers' otlp/traces.bin
+          has 'http.route' otlp/traces.bin
+          has 'db.query.text' otlp/traces.bin
+          has 'dashboard-starter' otlp/traces.bin
+          has 'Redacted' otlp/traces.bin
+          lacks 'zebra-secret-value' otlp/traces.bin
+          lacks 'a-long-enough-password' otlp/traces.bin
+          lacks 'cadmin@example.com' otlp/traces.bin
+          lacks 'api/health' otlp/traces.bin
+          has 'http.server.request.duration' otlp/metrics.bin
+          has 'System.Runtime' otlp/metrics.bin
+          lacks 'zebra-secret-value' otlp/metrics.bin
+          lacks 'cadmin@example.com' otlp/metrics.bin
+
       # Step 15: the two limits on every request (src/Api/Hosting/RequestLimitOptions.cs).
       # A body over 64 KB is a 413 in the API's usual error shape, whether the client says how
       # long it is or sends it in chunks, and isn't logged as an error. The per-user limit (20

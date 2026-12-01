@@ -228,11 +228,43 @@ Email needs a custom domain first (step 6). Reset links are built from `CANONICA
 
 To turn email off again, remove `EMAIL_ENABLED` (or set it to anything but `true`) and redeploy: the deploy clears the email settings. To use a different email service, implement `IEmailSender` in `src/Api/Email/`; nothing else in the app knows which service sends.
 
+## Restoring the database
+
+Azure SQL backs itself up and can restore to any point within its retention window, always to a **new** database name next to the original. Rehearse it once before you need it. The live demo hasn't had a measured rehearsal (its data is throwaway), so the times are yours to find.
+
+```bash
+SERVER=$APP-sql; DB=DashboardStarter; COPY=DashboardStarter-restore-test
+
+# 1. What can be restored: the tier, the earliest restore point, and how many days are kept.
+az sql db show --resource-group $RG --server $SERVER --name $DB \
+  --query "{sku:currentServiceObjectiveName, earliest:earliestRestoreDate}" --output table
+az sql db str-policy show --resource-group $RG --server $SERVER --name $DB
+
+# 2. Restore to 30 minutes ago, under a new name, and time it.
+time az sql db restore --resource-group $RG --server $SERVER --name $DB \
+  --dest-name $COPY --time "$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+
+# 3. Look at the copy (open the firewall to your IP first, as for SSMS below).
+sqlcmd -S $SERVER.database.windows.net -d $COPY -U dashboard_admin \
+  -Q "SELECT COUNT(*) FROM dbo.SchemaVersions; SELECT COUNT(*) FROM dbo.Users; SELECT COUNT(*) FROM dbo.Tenants; SELECT name FROM sys.database_principals WHERE name = 'dashboard_app'; SELECT is_enabled FROM sys.security_policies;"
+
+# 4. Delete the copy.
+az sql db delete --resource-group $RG --server $SERVER --name $COPY --yes
+```
+
+- **Use the admin password you already have.** Resetting it to get in also means updating the `SQL_ADMIN_PASSWORD` secret, or the next deploy fails at "Migrate the database" with a login error.
+- **Check with the global tables.** Row-Level Security applies to the admin too, so `Customers` shows no rows without a tenant in `SESSION_CONTEXT`. That's the policy working, not a failed restore.
+- **On the free database** the copy can't also be free (one per subscription). See what tier it lands on before you start, and delete it promptly.
+- **A real recovery has one more step:** the app still points at the original name. Either rename the two databases, or change `DATABASE_NAME` in `deploy.yml` and run CI on `main`.
+- **Not in the database:** the Data Protection keys (Blob Storage and Key Vault). Losing them signs everyone out; it loses no data.
+
 ## Day to day
 
 - **Rotate the API's password:** change the `APP_DB_PASSWORD` secret and run CI on `main`. `app-user` resets the login's password and the app gets the new connection string in the same run.
 - **Rotate the admin password:** `az sql server update --resource-group $RG --name $APP-sql --admin-password "<new>"`, then update `SQL_ADMIN_PASSWORD`.
 - **Logs:** `az webapp log tail --resource-group $RG --name $APP`, or **Log stream** in the portal. The app writes JSON, one object per line. To find a reported error, search for its reference: every line that request wrote has it as `TraceId`.
+- **Keeping logs:** the container log is small and rotates. To search and keep them, create a Log Analytics workspace and add a diagnostic setting (billed by volume, so it isn't in the Bicep file): `az monitor diagnostic-settings create --name logs --resource $(az webapp show --resource-group $RG --name $APP --query id --output tsv) --workspace <workspace id> --logs '[{"category":"AppServiceConsoleLogs","enabled":true}]'`. The JSON lines arrive as text in `AppServiceConsoleLogs`; `parse_json(ResultDescription)` in a query gives you `TraceId`, `LogLevel` and the rest as fields.
+- **Traces and metrics:** off unless the app setting `OTEL_EXPORTER_OTLP_ENDPOINT` is set (README, "Running in production"). The deploy doesn't set it. If your collector needs a key, `OTEL_EXPORTER_OTLP_HEADERS` is a secret: add both to the `az webapp config appsettings set` line in `deploy.yml`, the key from a GitHub secret, so they live where the app's other settings do.
 - **Health check:** `infra/main.bicep` sets App Service's health check path to `/api/health/live`. If you created your resources before step 15, set it on its own: `az webapp config set --resource-group $RG --name $APP --generic-configurations healthCheckPath=/api/health/live` (do it after the step 15 code is deployed, so the path exists). `/api/health/ready` is the one to give an uptime monitor: it answers `503` when the database can't be reached.
 - **Running the Bicep file again** (step 2) brings every resource in line with the file, so it also works for the line above. Pass the same parameters as the first time: `sqlAdminPassword` becomes the admin password (a different value from the `SQL_ADMIN_PASSWORD` secret breaks the next deploy's migrate step), and `useFreeDatabase` must match what you chose, or it changes the live database's tier.
 - **No deployment passwords:** the Bicep file turns off user-name-and-password access for FTP and for the deployment site (Kudu), and App Service's instance-affinity cookie. The deploy workflow signs in with its federated identity and never used a password; `az webapp deploy` and `az webapp log tail` use your `az login` (Azure CLI 2.48.1 or later). What stops working is anything that needs a publish profile: FTP, local Git, and a GitHub Actions workflow that deploys with one. Created before step 15? `az resource update --resource-group $RG --namespace Microsoft.Web --resource-type basicPublishingCredentialsPolicies --parent sites/$APP --name scm --set properties.allow=false`, the same with `--name ftp`, and `az webapp update --resource-group $RG --name $APP --client-affinity-enabled false`.
