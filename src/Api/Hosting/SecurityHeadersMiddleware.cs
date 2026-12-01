@@ -34,7 +34,7 @@ public sealed class SecurityHeadersMiddleware
   /// allows, never through style attributes in markup.
   /// </para>
   /// <para>
-  /// The same text is in src/Web/csp.ts, which the Vite dev server sends with its dev-only
+  /// The same text is in src/Web/src/csp.ts, which the Vite dev server sends with its dev-only
   /// additions, so a violation shows while developing rather than after a deploy. CI fails if
   /// the two differ. Change both.
   /// </para>

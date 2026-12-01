@@ -272,7 +272,10 @@ public static class Program
 
         // Say which limit was hit: the password pages shouldn't talk about sign-in attempts.
         string? policy = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName;
-        // An endpoint with no policy of its own was stopped by the per-user limit below.
+        // An endpoint with no policy of its own was stopped by the per-user limit below. (A
+        // rejection doesn't say which limiter refused, so a signed-in user who reaches the
+        // per-user limit on a password endpoint is told about password requests. Either way
+        // the advice is the same: wait a minute.)
         (string title, string detail) = policy switch
         {
           SignInRateLimit.PolicyName => ("Too many sign-in attempts", "Wait a minute, then try again."),

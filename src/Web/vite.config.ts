@@ -1,10 +1,17 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { devPolicy } from "./src/csp.ts";
+import { devPolicy, productionPolicy } from "./src/csp.ts";
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // `npm run preview` serves the production build, so it gets the deployed policy as it is.
+  // (Without this, preview would inherit the dev server's headers below.)
+  preview: {
+    headers: {
+      "Content-Security-Policy": productionPolicy,
+    },
+  },
   server: {
     port: 5173,
     strictPort: true,
