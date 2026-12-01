@@ -2,39 +2,11 @@
 // Each resource has its own hook next to its types (health/useHealth.ts, auth/useMe.ts)
 // and calls these functions; components never call fetch.
 
-// Any answer that isn't 2xx. `body` is the parsed JSON when the server sent some
-// (the health endpoint answers 503 with a useful body, errors are ProblemDetails),
-// otherwise null.
-export class ApiError extends Error {
-  readonly status: number;
-  readonly body: unknown;
+import { ApiError, isAntiforgeryProblem, readCookie } from "./apiError";
 
-  constructor(status: number, body: unknown) {
-    super(`The API answered HTTP ${status}.`);
-    this.name = "ApiError";
-    this.status = status;
-    this.body = body;
-  }
-
-  // The human-readable `detail` of a ProblemDetails body, if there is one.
-  get detail(): string | null {
-    return this.problemField("detail");
-  }
-
-  // The ProblemDetails `title`: a short, fixed name for the kind of failure.
-  get title(): string | null {
-    return this.problemField("title");
-  }
-
-  private problemField(name: "detail" | "title"): string | null {
-    if (this.body && typeof this.body === "object" && name in this.body) {
-      const value = (this.body as Record<string, unknown>)[name];
-      return typeof value === "string" ? value : null;
-    }
-
-    return null;
-  }
-}
+// ApiError is any answer that isn't 2xx (apiError.ts, with the other parts of this file
+// that are plain logic and have tests).
+export { ApiError } from "./apiError";
 
 // What to do when a request answers 401: the session ended (signed out elsewhere, password
 // changed, access removed, or it expired). main.tsx sets this to clear the cached user,
@@ -169,25 +141,11 @@ function request(
 // The title AntiforgeryFilter (src/Api/Auth/AntiforgeryFilter.cs) answers with. Reads a
 // clone, so the original body is still there for the error.
 async function isAntiforgeryRejection(response: Response): Promise<boolean> {
-  const body = await readJson(response.clone());
-  return (
-    !!body &&
-    typeof body === "object" &&
-    "title" in body &&
-    body.title === "Missing or invalid antiforgery token"
-  );
+  return isAntiforgeryProblem(await readJson(response.clone()));
 }
 
 function readAntiforgeryToken(): string | null {
-  for (const cookie of document.cookie.split("; ")) {
-    const separator = cookie.indexOf("=");
-    const name = cookie.slice(0, separator);
-    if (antiforgeryCookieNames.includes(name)) {
-      return decodeURIComponent(cookie.slice(separator + 1));
-    }
-  }
-
-  return null;
+  return readCookie(document.cookie, antiforgeryCookieNames);
 }
 
 async function throwIfFailed(

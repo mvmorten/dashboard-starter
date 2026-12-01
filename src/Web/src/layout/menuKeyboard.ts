@@ -1,9 +1,10 @@
 import type { KeyboardEvent, RefObject } from "react";
+import { nextMenuIndex } from "./menuIndex";
 
 // Keyboard behavior for the top bar's popover menus (tenant switcher, user menu). The
 // browser's Popover API already closes on Escape or a click outside and gives focus back
 // to the trigger. These add what it doesn't do: move focus into the menu when it opens,
-// and arrow keys, Home, and End between its buttons.
+// and arrow keys, Home, and End between its buttons (which one a key goes to: menuIndex.ts).
 
 // For the popover's onToggle: focus the current option, or the first button.
 export function focusMenuOnOpen(
@@ -31,17 +32,7 @@ export function moveMenuFocus(
   );
   const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
 
-  let target: number | null = null;
-  if (event.key === "ArrowDown") {
-    target = (index + 1) % buttons.length;
-  } else if (event.key === "ArrowUp") {
-    target = (index - 1 + buttons.length) % buttons.length;
-  } else if (event.key === "Home") {
-    target = 0;
-  } else if (event.key === "End") {
-    target = buttons.length - 1;
-  }
-
+  const target = nextMenuIndex(event.key, index, buttons.length);
   if (target === null) {
     return;
   }
