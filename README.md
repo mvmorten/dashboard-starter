@@ -328,7 +328,7 @@ On every pull request, side by side:
 | --- | --- | --- |
 | `dotnet` | Builds with warnings as errors, then every API, database and upgrade check above, in one job against one SQL Server | 5.5 min |
 | `web` | ESLint, Prettier, `npm test`, type-check and build | 30 s |
-| `e2e` | The smoke test | E2E_TIME |
+| `e2e` | The smoke test | 1.5 min |
 | `codeql (csharp)`, `codeql (javascript-typescript)`, `codeql (actions)` | Code scanning (see "Security checks") | 1.5 min |
 | `PR description has no TODO` | The description is finished: no TODO, no unchecked box. Skipped for Dependabot's pull requests | 5 s |
 
