@@ -1077,10 +1077,15 @@ jobs:
       # arrives. A request with a search term and a signed-in user must leave the route, the
       # SQL text and "Redacted" in the traces, and must not leave the search term, the
       # password or the email address. The health endpoints aren't traced.
+      # A failed command is the other way a value could get out: SQL Server's message for a
+      # duplicate key quotes the value. A unique index made here for the purpose (as the admin;
+      # the app has none like it) makes the second of two customers a 500, and the name must
+      # not be in the traces either.
       - name: Telemetry (off by default; on, nothing a visitor typed is in a trace)
         env:
           ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
           BASE: http://localhost:5096
+          SQLCMD: docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -I -h -1 -W -d DashboardStarter -U sa -P LocalDevOnly!ChangeMe1
         run: |
           [ "$(jq -s '[.[] | select(.Message | startswith("Telemetry: off."))] | length' api-prod.log)" = 1 ]
 
@@ -1113,6 +1118,12 @@ jobs:
           expect "$(status "$work/admin" "$BASE/api/customers?search=zebra-secret-value")" 200
           expect "$(status "$work/admin" "$BASE/api/health/ready")" 200
 
+          $SQLCMD -Q "CREATE UNIQUE INDEX UX_TelemetryProbe ON dbo.Customers (TenantId, Name) WHERE Name = N'zebra-duplicate-name';"
+          expect "$(post "$work/admin" /api/customers '{"name":"zebra-duplicate-name","status":"Active"}')" 201
+          expect "$(post "$work/admin" /api/customers '{"name":"zebra-duplicate-name","status":"Active"}')" 500
+          $SQLCMD -Q "DROP INDEX UX_TelemetryProbe ON dbo.Customers;"
+          sleep 3
+
           for attempt in $(seq 1 30); do
             if grep -a -q 'api/customers' otlp/traces.bin 2> /dev/null && grep -a -q 'http.server.request.duration' otlp/metrics.bin 2> /dev/null; then
               break
@@ -1132,6 +1143,9 @@ jobs:
           lacks 'a-long-enough-password' otlp/traces.bin
           lacks 'cadmin@example.com' otlp/traces.bin
           lacks 'api/health' otlp/traces.bin
+          has 'error.type' otlp/traces.bin
+          lacks 'zebra-duplicate-name' otlp/traces.bin
+          lacks 'duplicate key' otlp/traces.bin
           has 'http.server.request.duration' otlp/metrics.bin
           has 'System.Runtime' otlp/metrics.bin
           lacks 'zebra-secret-value' otlp/metrics.bin
