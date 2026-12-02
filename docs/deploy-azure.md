@@ -230,7 +230,7 @@ To turn email off again, remove `EMAIL_ENABLED` (or set it to anything but `true
 
 ## Restoring the database
 
-Azure SQL backs itself up and can restore to any point within its retention window, always to a **new** database name next to the original. Rehearse it once before you need it. The live demo hasn't had a measured rehearsal (its data is throwaway), so the times are yours to find.
+Azure SQL backs itself up and can restore to any point within its retention window, always to a **new** database name next to the original. Rehearse it once before you need it. The live demo's rehearsal on Dec 2, 2026 (Basic tier, 7 days kept) took 1 minute 35 seconds, and 2 minutes 25 seconds the day before; the copy matched the original on every query in step 3. Its data is throwaway and small, so the time for yours is yours to find.
 
 ```bash
 SERVER=$APP-sql; DB=DashboardStarter; COPY=DashboardStarter-restore-test
@@ -244,16 +244,18 @@ az sql db str-policy show --resource-group $RG --server $SERVER --name $DB
 time az sql db restore --resource-group $RG --server $SERVER --name $DB \
   --dest-name $COPY --time "$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
 
-# 3. Look at the copy (open the firewall to your IP first, as for SSMS below).
+# 3. Look at the copy (open the firewall to your IP first, as for SSMS below). sqlcmd asks for the
+#    admin password. Run the same query against $DB and compare.
+#    From the demo's run, both: 23, 0, 0, dashboard_app, 1.
 sqlcmd -S $SERVER.database.windows.net -d $COPY -U dashboard_admin \
   -Q "SELECT COUNT(*) FROM dbo.SchemaVersions; SELECT COUNT(*) FROM dbo.Users; SELECT COUNT(*) FROM dbo.Tenants; SELECT name FROM sys.database_principals WHERE name = 'dashboard_app'; SELECT is_enabled FROM sys.security_policies;"
 
-# 4. Delete the copy.
+# 4. Delete the copy, and remove your firewall rule.
 az sql db delete --resource-group $RG --server $SERVER --name $COPY --yes
 ```
 
-- **Use the admin password you already have.** Resetting it to get in also means updating the `SQL_ADMIN_PASSWORD` secret, or the next deploy fails at "Migrate the database" with a login error.
-- **Check with the global tables.** Row-Level Security applies to the admin too, so `Customers` shows no rows without a tenant in `SESSION_CONTEXT`. That's the policy working, not a failed restore.
+- **You need the admin password, and you may not have it.** Set up as this guide does it, the password exists only in the `SQL_ADMIN_PASSWORD` secret, which can be written but not read. That was the one thing that stopped the demo's first rehearsal. Rotate it first ("Day to day" below): the server, then the secret, one straight after the other, or the next deploy fails at "Migrate the database" with a login error. The running app isn't affected; it uses its own login.
+- **Check with the global tables.** Row-Level Security applies to the admin too, so `Customers` shows no rows without a tenant in `SESSION_CONTEXT`. That's the policy working, not a failed restore. A count of 0 on both sides proves little, though: the demo had no users or tenants at the time, so its rehearsal showed the schema, the app's user and the policy coming back, not rows.
 - **On the free database** the copy can't also be free (one per subscription). See what tier it lands on before you start, and delete it promptly.
 - **A real recovery has one more step:** the app still points at the original name. Either rename the two databases, or change `DATABASE_NAME` in `deploy.yml` and run CI on `main`.
 - **Not in the database:** the Data Protection keys (Blob Storage and Key Vault). Losing them signs everyone out; it loses no data.
