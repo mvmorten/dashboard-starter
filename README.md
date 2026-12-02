@@ -316,7 +316,7 @@ One middleware, first in the pipeline, catches it (`src/Api/Hosting/UnhandledExc
 
 - **JSON outside Development**, one object per line, on the console: `Timestamp` (UTC), `LogLevel`, `Category`, `Message`, the message's own named values under `State`, and `Scopes` with `TraceId`, `UserId` and `TenantId`. A log service can search any of those as a field. Development keeps readable text. It's the built-in console formatter, switched by one setting: `Logging:Console:FormatterName` is `json` in `appsettings.json` and `simple` in `appsettings.Development.json`.
 - **Where they go** is the host's business, not the app's: the app writes to standard output and stops there. On App Service that's the container log (`docs/deploy-azure.md`, "Day to day").
-- **Find a reported error:** search for the reference. Every line of that request has it as `TraceId`.
+- **Find a reported error:** search for the reference. Every line of that request has it as `TraceId`, and with OpenTelemetry on (see "Running in production") it's the trace's id too.
 
 ### Health
 
@@ -381,6 +381,53 @@ One middleware sets them on every response, pages and API answers and errors ali
 - **Signed-out requests have no general limit.** The anonymous endpoints that do real work have the per-address limits above; the rest (the page, the health endpoints) are cheap. Stopping a flood before it reaches the app is the job of whatever sits in front of it, which a fork chooses.
 - **The limits are per instance**, in memory. With three instances a user's real ceiling is three times higher. That's fine for limits this loose; a limit that has to be exact across instances needs shared storage, which the starter doesn't have.
 
+## Running in production
+
+What the starter does for you, what it gives you a switch for, and what it can't decide. The rule for which is which: if every fork needs it and CI can prove it, it's in the code; if it depends on your infrastructure, your budget or your people, it's a note here.
+
+### In the code, proven by CI
+
+| What | Where it's described |
+| --- | --- |
+| One place for unhandled exceptions, a request id on every error and log line, JSON logs | [Errors, logs and health](#errors-logs-and-health) |
+| Liveness and readiness endpoints | [Health](#health) |
+| A strict Content-Security-Policy and the other security headers | [Security headers and limits](#security-headers-and-limits) |
+| Request size and rate limits | [Limits](#limits) |
+| The API refuses to start on a pending migration, unusable keys, or a setting that can't work | [Settings that can't work](#settings-that-cant-work) |
+| The API's own database login, which can't change the schema | [FAQ](#faq) |
+| Deploys that migrate first, then prove the new commit is the one answering | [docs/deploy-azure.md](docs/deploy-azure.md) |
+
+### Traces and metrics: OpenTelemetry, off until you point it somewhere
+
+Set one environment variable and the API sends traces and metrics over OTLP (`src/Api/Hosting/TelemetrySetup.cs`):
+
+```
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+```
+
+Unset, which is the default and how the live demo runs, none of it is registered: no listeners, no exporter, nothing in the background.
+
+- **OTLP only.** It's the protocol the OpenTelemetry Collector and every tracing product accept, so there's no vendor's package here and none to remove. Where the data goes is that one variable. The exporter reads the other standard ones itself: `OTEL_EXPORTER_OTLP_HEADERS` for an API key (a secret: put it where the connection string is), `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_SERVICE_NAME` (default `dashboard-starter`), and `OTEL_TRACES_SAMPLER` with `OTEL_TRACES_SAMPLER_ARG`.
+- **A trace is one API request:** a span for the request with its route and status, and under it a span for each SQL command and each outgoing HTTP call. Its trace id is the `requestId` on a 500 and the `TraceId` on the request's log lines, so an error report, the log and the trace are three views of one thing. The health endpoints and the page's own files aren't traced.
+- **Metrics:** request durations and counts, SQL command durations, outgoing HTTP, and .NET's own runtime numbers (garbage collection, thread pool, exceptions).
+- **What never goes into a trace:** query string values (`?search=Redacted`), SQL parameter values (the SQL text is there, and ours only has parameter names in it), bodies, headers and cookies. The first two are the libraries' defaults; each has an `OTEL_DOTNET_EXPERIMENTAL_*` variable that turns it off, and nothing here sets them. CI sends a request with a search term to a stand-in collector and fails if the term, the password or the email address is anywhere in what arrives.
+- **Every request is traced** unless you set a sampler. Fine for a small app; at volume, `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` keeps one in ten.
+- **Logs stay on the console.** They already carry the trace id, and the host collects standard output. Sending them over OTLP too would be a second copy and a second place to keep secrets out of.
+- **Try it locally:** anything that speaks OTLP. The OpenTelemetry Collector and the .NET Aspire dashboard each run as one container; start one, then start the API with the variable above. To see the raw data with nothing installed, `node .github/scripts/otlp-receiver.mjs out` is the stand-in CI uses (it needs `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and port 4318).
+
+### Yours to decide
+
+These depend on things the starter can't know. Each is a decision, not an oversight, and none of them needs a code change.
+
+- **Backups and restore.** Azure SQL takes its own backups and can restore to a point in time, to a new database name; how far back depends on the tier and a retention setting you can raise. What that doesn't give you is knowing it works. [docs/deploy-azure.md](docs/deploy-azure.md#restoring-the-database) has the commands for a rehearsal: restore to a new name, check it, time it, delete it. **We haven't run a measured restore of the live demo**, whose data is throwaway sandboxes, so there's no number here to quote. Run yours before you have data you'd miss, and note two things the restore doesn't cover: pointing the app at the restored copy, and the Data Protection keys, which live in Blob Storage, not the database.
+- **Where logs go, and for how long.** The app writes JSON to standard output and stops there. The live demo leaves them in App Service's container log, which is small and rotates. For search and retention, send them to a Log Analytics workspace with a diagnostic setting (the deploy guide has the snippet); that's billed by volume, which is why it isn't in the Bicep file.
+- **Alerts.** Nothing pages anyone. The useful first three: `/api/health/ready` failing from an outside monitor, any `Error` log line, and the 5xx rate. All three need somewhere to send the alert, which is the part that's yours.
+- **A flood of anonymous requests.** The rate limits here protect the endpoints that do work. They don't stop a volumetric attack; a CDN or web application firewall in front of the app does, and costs money.
+- **More than one instance.** It works: sessions survive (shared Data Protection keys), the background job takes a database lock, no affinity cookie is needed. Two things are per instance and say so: the rate limits, and the session cache, so a removed member's access can last up to `Auth:SessionCheckSeconds` on another instance.
+- **Network isolation for the database.** The Bicep file uses Azure SQL's "allow Azure services" rule and a strong login. A private endpoint is tighter and costs more; the comment in `infra/main.bicep` says where it would go.
+- **Front-end errors.** A render bug shows a message instead of a blank page, and the error goes to the browser's console. Collecting those centrally means an endpoint with limits of its own, or a service.
+- **Retention of the audit log**, and **secrets rotation on a schedule**: the first is in "The audit log", the second is two commands in the deploy guide's "Day to day", run when you decide.
+
 ## Testing and CI
 
 Almost every test here runs against the real thing: the real API, a real SQL Server, and for one test a real browser. There are no mocks and no in-memory database, because the bugs this kind of app has live between the layers: a query that forgot its tenant, a role that reaches an endpoint it shouldn't, a migration that breaks the code still running. There is also no .NET test project. The API's tests are scripts that call it over HTTP the way the browser does, which keeps them readable from top to bottom and means a fork can drop any of them by deleting a file and a CI step.
@@ -396,6 +443,7 @@ Almost every test here runs against the real thing: the real API, a real SQL Ser
 | The database | Row-Level Security on every tenant-owned table, for both logins; the API's login can't change the schema; migrations are idempotent and an edited one is refused; seed reruns cleanly; live-row indexes include `DeletedAt`; cleanup knows every table; the permissions in the database are the ones in the code | [`rls-checks.sh`](.github/scripts/rls-checks.sh) and steps in [`ci.yml`](.github/workflows/ci.yml) |
 | Upgrades | A database made by an earlier step's code, migrated by this one, with the old API still running against the new schema as it does during a deploy | Steps in `ci.yml`, one per step that changed the schema (7, 8, 11, 12) |
 | Production mode | The API serving the React build: deep links, real 404s, `__Host-` cookies, HSTS, the security headers on every kind of response, sandboxes and email off by default, the health probes, JSON logs | A step in `ci.yml`, with curl |
+| Telemetry | Off unless its variable is set; on, traces and metrics reach a stand-in collector with the route and SQL text and without the search term, password or email | A step in `ci.yml`, with [`otlp-receiver.mjs`](.github/scripts/otlp-receiver.mjs) |
 | Limits | A body over 64 KB is a `413`; a user past the per-user limit gets `429` while another user and signed-out requests carry on | A step in `ci.yml` |
 | Failures | A setting that can't work stops the start; an abandoned request isn't logged as an error; with SQL Server stopped, a `500` with a request id and one matching log line, liveness `200`, readiness `503` | The last step of the `dotnet` job, which stops the database |
 | The whole app, in a browser | One happy path, start to finish (below) | [`src/Web/e2e/smoke.spec.ts`](src/Web/e2e/smoke.spec.ts), with Playwright: `npm run test:e2e` |
@@ -514,6 +562,11 @@ It's a principle, loosely held: it guides the decision, it doesn't rule out good
 | `Azure.Extensions.AspNetCore.DataProtection.Blobs` | API | Keeps the Data Protection keys (which encrypt the sign-in cookie) in Azure Blob Storage, so a deploy or restart doesn't sign everyone out. Only used when `DataProtection__BlobUri` is set. |
 | `Azure.Extensions.AspNetCore.DataProtection.Keys` | API | Encrypts those keys with a Key Vault key that never leaves the vault, so a copy of the blob alone is useless. Safety. |
 | `Azure.Identity` | API | Lets the app sign in to Storage and Key Vault with its managed identity, so no storage key or secret sits in its settings. |
+| `OpenTelemetry.Extensions.Hosting` | API | Starts and stops OpenTelemetry with the app. .NET produces traces and metrics itself (`Activity`, `Meter`); what it doesn't have is anything that sends them anywhere. Necessity. Only registered when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. |
+| `OpenTelemetry.Exporter.OpenTelemetryProtocol` | API | Sends them with OTLP, the one protocol every tracing product and the OpenTelemetry Collector accept, so the app never names a vendor. |
+| `OpenTelemetry.Instrumentation.AspNetCore` | API | Turns each request into a span with the route and status, with query string values redacted. |
+| `OpenTelemetry.Instrumentation.Http` | API | Spans for outgoing HTTP calls: the email service, Azure storage. |
+| `OpenTelemetry.Instrumentation.SqlClient` | API | A span per SQL command with its text, which is where a slow request's time usually is. Parameter values are not recorded. |
 | `react`, `react-dom` | Front end | The UI library the front end is built on. |
 | `react-router` | Front end | Client-side routing: the URL changes and the right page renders without a reload, and back, forward, and deep links work. The browser has no built-in way to do that for a single-page app. We use only the declarative parts (`BrowserRouter`, `Routes`, `Route`, `NavLink`), not its data loaders or framework mode, so data fetching stays in our own code. |
 | `@tanstack/react-query` | Front end | Server data: caching, sharing one request between components, and re-checking when the tab regains focus. Doing that by hand with `useEffect` is where stale data, double requests, and missed cancellations come from, so this is a gain in correctness. It sits on a plain `fetch` client (`src/Web/src/api.ts`), with one hook per resource. |
