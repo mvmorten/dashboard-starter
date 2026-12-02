@@ -69,6 +69,11 @@ resource web 'Microsoft.Web/sites@2024-04-01' = {
     serverFarmId: plan.id
     // The App Service front end redirects http to https before a request reaches the app.
     httpsOnly: true
+    // Off: App Service's own "ARRAffinity" cookie, which pins a browser to one instance. The
+    // app keeps nothing in an instance's memory that a request needs from the same one (the
+    // sign-in cookie is readable by every instance, see the Data Protection keys below), so
+    // the cookie is only one more thing sent with every request.
+    clientAffinityEnabled: false
     siteConfig: {
       linuxFxVersion: 'DOTNETCORE|10.0'
       // Said out loud rather than left to auto-detection: the deployed folder also holds
@@ -85,6 +90,25 @@ resource web 'Microsoft.Web/sites@2024-04-01' = {
       ftpsState: 'Disabled'
       http20Enabled: true
     }
+  }
+}
+
+// No user name and password for FTP or for the deployment site (Kudu). The deploy workflow
+// signs in with its federated identity and never used them, so they were only a second way
+// in: a password that can publish code, downloadable from the portal as a "publish profile".
+resource noFtpPassword 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: web
+  name: 'ftp'
+  properties: {
+    allow: false
+  }
+}
+
+resource noDeployPassword 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = {
+  parent: web
+  name: 'scm'
+  properties: {
+    allow: false
   }
 }
 
