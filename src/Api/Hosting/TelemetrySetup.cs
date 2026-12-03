@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,6 +26,14 @@ namespace DashboardStarter.Api.Hosting;
 /// under it a span for each SQL command and each outgoing HTTP call (the email service, Azure
 /// storage). Its trace id is the request id a 500 answers with and the TraceId on the
 /// request's log lines (RequestId.cs), so an error report, the log and the trace all meet.
+/// The request's span also carries the signed-in user's id and the current tenant's id, as
+/// <c>user.id</c> and <c>tenant.id</c> (RequestLogScopeMiddleware.cs, beside the same two ids
+/// in the log scope): ids only, never a name or an email.
+/// </para>
+/// <para>
+/// <b>Background jobs are traces too.</b> Each run of a job is one span from <see cref="Jobs"/>,
+/// named for the job, with the run's SQL commands under it. Without it they'd arrive as loose
+/// spans with nothing to say which run they belonged to.
 /// </para>
 /// <para>
 /// <b>What never goes into a trace.</b> Query string values (the library records
@@ -49,6 +58,13 @@ public static class TelemetrySetup
 {
   public const string EndpointVariable = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
+  /// <summary>
+  /// Where a background job's run starts its span (SandboxCleanupService.cs). With telemetry
+  /// off nothing listens, and <see cref="ActivitySource.StartActivity(string, ActivityKind)"/>
+  /// returns null, so a job writes <c>activity?.SetTag(...)</c>.
+  /// </summary>
+  public static readonly ActivitySource Jobs = new("DashboardStarter.Api.Jobs");
+
   private const string DefaultServiceName = "dashboard-starter";
 
   public static void AddTelemetry(IServiceCollection services, IConfiguration configuration)
@@ -69,6 +85,7 @@ public static class TelemetrySetup
         .AddAspNetCoreInstrumentation(options => options.Filter = IsWorthTracing)
         .AddHttpClientInstrumentation()
         .AddSqlClientInstrumentation()
+        .AddSource(Jobs.Name)
         .AddOtlpExporter())
       .WithMetrics(metrics => metrics
         .AddAspNetCoreInstrumentation()
