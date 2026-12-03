@@ -396,6 +396,7 @@ What the starter does for you, what it gives you a switch for, and what it can't
 | The API refuses to start on a pending migration, unusable keys, or a setting that can't work | [Settings that can't work](#settings-that-cant-work) |
 | The API's own database login, which can't change the schema | [FAQ](#faq) |
 | Deploys that migrate first, then prove the new commit is the one answering | [docs/deploy-azure.md](docs/deploy-azure.md) |
+| Stopping on SIGTERM at once and cleanly, and nothing half done when it's a hard kill | [Stopping](#stopping) |
 
 ### Traces and metrics: OpenTelemetry, off until you point it somewhere
 
@@ -409,11 +410,21 @@ Unset, which is the default and how the live demo runs, none of it is registered
 
 - **OTLP only.** It's the protocol the OpenTelemetry Collector and every tracing product accept, so there's no vendor's package here and none to remove. Where the data goes is that one variable. The exporter reads the other standard ones itself: `OTEL_EXPORTER_OTLP_HEADERS` for an API key (a secret: put it where the connection string is), `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_SERVICE_NAME` (default `dashboard-starter`), and `OTEL_TRACES_SAMPLER` with `OTEL_TRACES_SAMPLER_ARG`.
 - **A trace is one API request:** a span for the request with its route and status, and under it a span for each SQL command and each outgoing HTTP call. Its trace id is the `requestId` on a 500 and the `TraceId` on the request's log lines, so an error report, the log and the trace are three views of one thing. The health endpoints and the page's own files aren't traced.
+- **Who and where, as ids:** a signed-in request's span carries `user.id` and `tenant.id`, the same two ids as its log lines (`RequestLogScopeMiddleware`), so "which tenant are the slow requests in?" is a query in the tracing tool. Ids only: never a name or an email.
+- **Each run of a background job is a trace too:** one span named for the job (`DemoSandboxCleanup`), with the run's counts and its SQL commands under it, and the run's log lines carry its trace id. Without it those commands arrive as loose spans with nothing to say which run sent them. A job of your own starts its span from `TelemetrySetup.Jobs`, like `SandboxCleanupService`.
 - **Metrics:** request durations and counts, SQL command durations, outgoing HTTP, and .NET's own runtime numbers (garbage collection, thread pool, exceptions).
 - **What never goes into a trace:** query string values (`?search=Redacted`), SQL parameter values (the SQL text is there, and ours only has parameter names in it), bodies, headers and cookies. The first two are the libraries' defaults; each has an `OTEL_DOTNET_EXPERIMENTAL_*` variable that turns it off, and nothing here sets them. CI sends a request with a search term to a stand-in collector and fails if the term, the password or the email address is anywhere in what arrives.
 - **Every request is traced** unless you set a sampler. Fine for a small app; at volume, `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` keeps one in ten.
 - **Logs stay on the console.** They already carry the trace id, and the host collects standard output. Sending them over OTLP too would be a second copy and a second place to keep secrets out of.
 - **Try it locally:** anything that speaks OTLP. The OpenTelemetry Collector and the .NET Aspire dashboard each run as one container; start one, then start the API with the variable above. To see the raw data with nothing installed, `node .github/scripts/otlp-receiver.mjs out` is the stand-in CI uses (it needs `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and port 4318).
+
+### Stopping
+
+App Service stops the app with SIGTERM when it restarts, deploys, or scales in, and kills it a while later. How long it waits isn't documented for an app deployed as code: the documented setting, `WEBSITES_CONTAINER_STOP_TIME_LIMIT` (5 seconds unless raised, 120 at most), is listed for custom containers, and there are reports of scale-in sending the kill almost at once. So the starter doesn't rely on a grace period at all.
+
+- **On SIGTERM the API stops at once**, with ASP.NET Core's own shutdown: it stops taking requests, lets the ones in flight finish (up to the host's default 30 seconds, which the platform may cut short), cancels the cleanup service, and flushes any spans not yet sent. CI sends SIGTERM to the Production API and fails unless it exits 0 within 10 seconds with no error in the log.
+- **A hard kill leaves nothing half done.** Every write is one transaction, so SQL Server rolls back whatever was open when the connection died. The cleanup job deletes each tenant in its own transaction and holds its lock on a database session, which ends with the connection: the next run, on any instance, picks up where it left off. A run cut short records nothing in the job history, so the dashboard shows the last run that finished.
+- **What a kill does lose:** requests in flight (the page shows "The server didn't answer", and a reload works once the app is back), and with telemetry on, the spans of the last few seconds that weren't sent yet. With one instance a restart is a short outage either way; two or more instances are what make it invisible.
 
 ### Yours to decide
 

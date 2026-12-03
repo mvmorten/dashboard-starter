@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using DashboardStarter.Api.Hosting;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -20,6 +22,17 @@ namespace DashboardStarter.Api.Demo;
 /// <para>
 /// Every instance of the app runs this. <see cref="SandboxCleanup"/> takes a database lock, so
 /// only one of them cleans at a time and the others skip that run.
+/// </para>
+/// <para>
+/// <b>When the app stops mid-run.</b> A graceful stop cancels <c>stoppingToken</c>: the tenant
+/// being deleted rolls back, the lock is released, and the run records nothing. A hard stop
+/// (the platform's SIGKILL, a crash) ends the database sessions, and SQL Server does the same
+/// on its side: the open transaction rolls back and the session's app lock goes with it. Either
+/// way every tenant is deleted whole or not at all, and the next run picks up what's left.
+/// </para>
+/// <para>
+/// With telemetry on, each run is a trace of its own (<see cref="TelemetrySetup.Jobs"/>), and
+/// its log lines carry that trace's id as TraceId, as a request's do.
 /// </para>
 /// </remarks>
 public sealed class SandboxCleanupService : BackgroundService
@@ -55,12 +68,22 @@ public sealed class SandboxCleanupService : BackgroundService
 
   private async Task RunOnceAsync(CancellationToken stoppingToken)
   {
+    // The run's span: the parent of every SQL command the run sends. Counts only, like the
+    // run's row in dbo.BackgroundJobRuns. Null when telemetry is off.
+    using Activity? activity = TelemetrySetup.Jobs.StartActivity(SandboxCleanup.JobName);
     try
     {
-      await _cleanup.RunAsync(stoppingToken);
+      CleanupResult result = await _cleanup.RunAsync(stoppingToken);
+      activity?.SetTag("job.ran", result.Ran);
+      activity?.SetTag("job.tenants_removed", result.Tenants);
+      activity?.SetTag("job.users_removed", result.Users);
+      activity?.SetTag("job.rows_removed", result.Rows);
     }
     catch (Exception exception) when (exception is not OperationCanceledException)
     {
+      // The exception's type, never its message: SQL Server's can quote row values.
+      activity?.SetStatus(ActivityStatusCode.Error);
+      activity?.SetTag("error.type", exception.GetType().FullName);
       _logger.LogError(exception, "Demo cleanup failed. It runs again in {Interval}.", _options.CleanupInterval);
     }
   }

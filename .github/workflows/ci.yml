@@ -1077,6 +1077,9 @@ jobs:
       # arrives. A request with a search term and a signed-in user must leave the route, the
       # SQL text and "Redacted" in the traces, and must not leave the search term, the
       # password or the email address. The health endpoints aren't traced.
+      # The request's span carries the user's and the tenant's ids (as names only here: ids
+      # are numbers, which protobuf doesn't keep as text). The API runs in Development, so
+      # sandbox cleanup runs at startup, and its run is a span of its own.
       # A failed command is the other way a value could get out: SQL Server's message for a
       # duplicate key quotes the value. A unique index made here for the purpose (as the admin;
       # the app has none like it) makes the second of two customers a 500, and the name must
@@ -1125,7 +1128,7 @@ jobs:
           sleep 3
 
           for attempt in $(seq 1 30); do
-            if grep -a -q 'api/customers' otlp/traces.bin 2> /dev/null && grep -a -q 'http.server.request.duration' otlp/metrics.bin 2> /dev/null; then
+            if grep -a -q 'api/customers' otlp/traces.bin 2> /dev/null && grep -a -q 'DemoSandboxCleanup' otlp/traces.bin 2> /dev/null               && grep -a -q 'http.server.request.duration' otlp/metrics.bin 2> /dev/null; then
               break
             fi
             sleep 1
@@ -1139,6 +1142,10 @@ jobs:
           has 'db.query.text' otlp/traces.bin
           has 'dashboard-starter' otlp/traces.bin
           has 'Redacted' otlp/traces.bin
+          has 'user.id' otlp/traces.bin
+          has 'tenant.id' otlp/traces.bin
+          has 'DemoSandboxCleanup' otlp/traces.bin
+          has 'job.rows_removed' otlp/traces.bin
           lacks 'zebra-secret-value' otlp/traces.bin
           lacks 'a-long-enough-password' otlp/traces.bin
           lacks 'cadmin@example.com' otlp/traces.bin
@@ -1205,16 +1212,54 @@ jobs:
           if grep -q 'fail:\|crit:' api-limits2.log; then echo "A refused request was logged as an error."; exit 1; fi
           grep -q 'Refused a request to .*CustomersController.Create.* with status 413' api-limits2.log
 
+      # Step 15: stopping. App Service stops the app with SIGTERM, and how long it waits
+      # before SIGKILL isn't documented for a code deploy (README, "Running in production").
+      # So the API must stop on SIGTERM at once and cleanly: exit 0 within a few seconds,
+      # ASP.NET Core's "shutting down" line, and no error from the cleanup service or anything
+      # else. Production, with sandboxes on, so the cleanup service has to stop too. The signal
+      # goes to the API's own process, not to `dotnet run` in front of it.
+      - name: Shutdown (SIGTERM stops the API cleanly)
+        env:
+          ASPNETCORE_ENVIRONMENT: Production
+          Demo__SandboxesEnabled: "true"
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=DashboardStarter;User Id=dashboard_app;Password=AppDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+        run: |
+          dotnet run --no-build --no-launch-profile --configuration Release --project src/Api -- --urls http://localhost:5099 > api-stop.log 2>&1 &
+          runner=$!
+          for attempt in $(seq 1 30); do
+            if grep -q 'Demo cleanup removed\|Demo cleanup skipped' api-stop.log; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://localhost:5099/api/health/live -o /dev/null
+
+          # The app itself, by its port: the Production API from earlier is still running.
+          api=$(pgrep -f 'bin/Release/.*/DashboardStarter.Api --urls http://localhost:5099')
+          started=$(date +%s)
+          kill -TERM $api
+          set +e
+          wait $runner
+          code=$?
+          set -e
+          took=$(( $(date +%s) - started ))
+          cat api-stop.log
+          echo "Exit code $code after $took s."
+          [ "$code" = 0 ]
+          [ "$took" -le 10 ]
+          [ "$(jq -s '[.[] | select(.Message == "Application is shutting down...")] | length' api-stop.log)" = 1 ]
+          [ "$(jq -s '[.[] | select(.LogLevel == "Error" or .LogLevel == "Critical")] | length' api-stop.log)" = 0 ]
+
       # Step 15. Last in this job on purpose: it stops the database, and nothing here starts
       # it again.
       #
       # First, a setting that can't work (a rate limit of 0) stops the API at startup with a
       # message naming it, instead of failing the first sign-in.
       #
-      # Then the Production API from the step above, which is still running. A request the
-      # client abandons isn't an error: twenty are cut off after a few milliseconds, and the
-      # log must still hold no Error line. (How many were really cut off mid-query depends on
-      # timing, so that number is printed, not checked.)
+      # Then the Production API from the "Production mode" step, which is still running. A
+      # request the client abandons isn't an error: twenty are cut off after a few
+      # milliseconds, and the log must still hold no Error line. (How many were really cut off
+      # mid-query depends on timing, so that number is printed, not checked.)
       #
       # Then a real failure, with no test-only code in the app: stop SQL Server and ask for
       # something that needs it. The answer is a 500 in the API's usual shape, with a request
