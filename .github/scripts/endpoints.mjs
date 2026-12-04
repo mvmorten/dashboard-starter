@@ -106,6 +106,31 @@ export const endpoints = [
     why: "The caller's own password (password-checks.sh).",
   },
 
+  // Your own profile (src/Api/Profile). Signed in is enough, with or without a tenant.
+  {
+    route: "GET /api/profile",
+    needs: "signed-in",
+    request: () => ({ path: "/api/profile" }),
+    allowed: 200,
+    tenant: "none",
+    why: "The caller's own account, and only the tenants they're an active member of.",
+  },
+  {
+    route: "PUT /api/profile",
+    needs: "signed-in",
+    // A loaded name that is nobody's: a 409 that changes nothing.
+    request: () => ({
+      path: "/api/profile",
+      body: {
+        displayName: "Endpoint check",
+        loadedDisplayName: "Not the name anyone has",
+      },
+    }),
+    allowed: 409,
+    tenant: "none",
+    why: "The caller's own name; its audit entries go only to their active tenants (audit-checks.sh).",
+  },
+
   // Customers (src/Api/Customers).
   {
     route: "GET /api/customers",

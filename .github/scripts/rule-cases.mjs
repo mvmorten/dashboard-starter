@@ -4,6 +4,7 @@
 //
 //   src/Web/src/customers/rule-cases.json  -> POST /api/customers (CustomerValidation.cs)
 //   src/Web/src/auth/password-cases.json   -> reset-password and change-password (PasswordRules.cs)
+//   src/Web/src/forms/name-cases.json      -> PUT /api/profile (NameRules.cs)
 //
 // Node, not bash and jq like the other check scripts: the cases are JSON, Node reads them as
 // they are, and it runs on any machine that builds the front end. Plain fetch and node:assert,
@@ -18,7 +19,8 @@
 //
 // Expects these users, with the password a-long-enough-password (PW to change it):
 //   cmem@example.com   Member in Acme Corporation (the customer cases)
-//   rules@example.com  any tenant (the password cases change its password, and put it back)
+//   rules@example.com  any tenant (the password cases change its password, and the name cases
+//                      its display name, and both put it back)
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -31,6 +33,7 @@ const read = (path) =>
   JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const customerCases = read("../../src/Web/src/customers/rule-cases.json");
 const accountCases = read("../../src/Web/src/auth/password-cases.json");
+const nameCases = read("../../src/Web/src/forms/name-cases.json");
 
 // A value as the case files write it: a string, or parts joined together.
 function expand(value) {
@@ -211,11 +214,39 @@ for (const accountCase of accountCases.cases) {
   });
 }
 
+console.log("Name rule (name-cases.json) against PUT /api/profile");
+const profile = await account.send("GET", "/api/profile");
+assert.equal(profile.status, 200, "reading the profile");
+const originalName = profile.body.displayName;
+
+for (const nameCase of nameCases.cases) {
+  await check(nameCase.case, async () => {
+    const result = await account.send("PUT", "/api/profile", {
+      displayName: expand(nameCase.name),
+      loadedDisplayName: originalName,
+    });
+    if (nameCase.error !== undefined) {
+      assert.equal(result.status, 400, JSON.stringify(result.body));
+      assert.equal(result.body.errors.displayName[0], nameCase.error);
+      return;
+    }
+
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    // Put it back first, so a mismatch doesn't leave the name changed.
+    const back = await account.send("PUT", "/api/profile", {
+      displayName: originalName,
+      loadedDisplayName: result.body.displayName,
+    });
+    assert.equal(back.status, 200, "putting the name back");
+    assert.equal(result.body.displayName, expand(nameCase.stored));
+  });
+}
+
 if (failures.length > 0) {
   console.log(
     `\n${failures.length} case(s) where the API and the case files disagree. Either the rules ` +
-      "changed on one side only (change both, in CustomerValidation.cs or PasswordRules.cs and in " +
-      "rules.ts or passwordRules.ts), or a case is wrong.",
+      "changed on one side only (change both, in CustomerValidation.cs, PasswordRules.cs or NameRules.cs " +
+      "and in rules.ts, passwordRules.ts or nameRules.ts), or a case is wrong.",
   );
   process.exit(1);
 }

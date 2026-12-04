@@ -7,8 +7,8 @@ import ThemeToggle from "./ThemeToggle";
 import { KeyIcon, SignOutIcon, UserIcon } from "./icons";
 import { focusMenuOnOpen, moveMenuFocus } from "./menuKeyboard";
 
-// The account button at the right of the top bar: who you are, the theme, changing your
-// password (not for demo accounts, which have none), and sign out.
+// The account button at the right of the top bar: who you are, your profile, the theme,
+// changing your password (not for demo accounts, which have none), and sign out.
 // The theme button moved in here from the top bar, so on a phone the bar still holds the
 // same number of buttons as before sign-in existed.
 export default function UserMenu() {
@@ -22,9 +22,9 @@ export default function UserMenu() {
     return null;
   }
 
-  function goToChangePassword() {
+  function goTo(path: string) {
     menuRef.current?.hidePopover();
-    navigate("/change-password");
+    navigate(path);
   }
 
   async function signOutAndLeave() {
@@ -63,6 +63,16 @@ export default function UserMenu() {
         </div>
         <ul>
           <li>
+            <button
+              type="button"
+              className="menu-option"
+              onClick={() => goTo("/profile")}
+            >
+              <UserIcon />
+              Profile
+            </button>
+          </li>
+          <li>
             <ThemeToggle withLabel />
           </li>
           {!me.user.isDemo && (
@@ -70,7 +80,7 @@ export default function UserMenu() {
               <button
                 type="button"
                 className="menu-option"
-                onClick={goToChangePassword}
+                onClick={() => goTo("/change-password")}
               >
                 <KeyIcon />
                 Change password

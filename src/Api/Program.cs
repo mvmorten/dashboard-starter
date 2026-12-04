@@ -11,6 +11,7 @@ using DashboardStarter.Api.Demo;
 using DashboardStarter.Api.Email;
 using DashboardStarter.Api.Hosting;
 using DashboardStarter.Api.Members;
+using DashboardStarter.Api.Profile;
 using DashboardStarter.Db.Authorization;
 using DashboardStarter.Db.Passwords;
 using Microsoft.AspNetCore.Authorization;
@@ -205,6 +206,7 @@ public static class Program
     builder.Services.AddSingleton<UserStore>();
     builder.Services.AddSingleton<PasswordResetStore>();
     builder.Services.AddSingleton<MemberStore>();
+    builder.Services.AddSingleton<ProfileStore>();
     builder.Services.AddSingleton<CustomerStore>();
     builder.Services.AddSingleton<AuditStore>();
     builder.Services.AddSingleton<DashboardStore>();

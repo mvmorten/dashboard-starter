@@ -20,6 +20,8 @@ const fieldLabels: Record<string, string> = {
   status: "Status",
   notes: "Notes",
   role: "Role",
+  // A member's own name, changed on their profile page (one entry in each of their tenants).
+  displayName: "Display name",
 };
 
 export function fieldLabel(field: string): string {
@@ -60,7 +62,7 @@ export function actionWords(entityType: string, action: string): string {
   }
 }
 
-// One line for the audit page's list. Short values (a role, a status) are shown; a customer's
+// One line for the audit page's list. A member's values (a role, a status, a display name) are shown; a customer's
 // changed fields are only named, because a note can be 2000 characters and the customer's own
 // history shows them in full.
 export function summary(
