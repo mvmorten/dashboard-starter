@@ -62,6 +62,7 @@ const columns: GridColumn<AuditEntry>[] = [
 const typeOptions = [
   { value: "Customer", label: "Customers" },
   { value: "Member", label: "Members" },
+  { value: "Tenant", label: "The tenant" },
 ] satisfies { value: (typeof entityTypes)[number]; label: string }[];
 
 // The current tenant's audit log (audit.view): who changed what, newest first, 25 a page, with
@@ -124,7 +125,8 @@ export default function Audit() {
       <h1>Audit log</h1>
       <p className="lead">
         Who changed what in {tenant?.name ?? "this tenant"}, newest first:
-        customers, and members&apos; roles, access and names.
+        customers, members&apos; roles, access and names, and the tenant&apos;s
+        settings.
       </p>
 
       <div className="grid-toolbar">

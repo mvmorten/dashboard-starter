@@ -18,8 +18,8 @@ export interface AuditEntry {
   // Who did it. Null when no person did (the Db runner's set-role).
   userId: number | null;
   userName: string | null;
-  entityType: "Customer" | "Member";
-  // The customer's id, or for a Member the member's user id.
+  entityType: "Customer" | "Member" | "Tenant";
+  // The customer's id; for a Member, the member's user id; for a Tenant, the tenant's own id.
   entityId: number;
   // Its name as it is now. Null if it can't be found.
   entityName: string | null;
@@ -36,7 +36,7 @@ export interface AuditList {
   pageSize: number;
 }
 
-export const entityTypes = ["Customer", "Member"] as const;
+export const entityTypes = ["Customer", "Member", "Tenant"] as const;
 
 // Who made the change, by name. An entry with no user was made by the Db runner.
 export function changedBy(entry: AuditEntry): string {

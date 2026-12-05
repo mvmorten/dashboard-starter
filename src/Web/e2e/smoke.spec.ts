@@ -190,6 +190,25 @@ test("sign in, add and edit a customer, see it in the audit log and on the dashb
     }
   });
 
+  await test.step("rename the tenant in Settings, and see the switcher follow", async () => {
+    await page.getByRole("link", { name: "Settings" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Settings", level: 1 }),
+    ).toBeVisible();
+
+    // A new name, then the old one back, so the next run finds the tenant by its name.
+    for (const name of [`${tenant} ${run}`, tenant]) {
+      await page.getByLabel("Tenant name").fill(name);
+      await page.getByRole("button", { name: "Save name" }).click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Name saved." }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: `Tenant: ${name}` }),
+      ).toBeVisible();
+    }
+  });
+
   await test.step("sign out", async () => {
     await signOut(page);
     await page.goto("/customers");

@@ -4,7 +4,7 @@
 //
 //   src/Web/src/customers/rule-cases.json  -> POST /api/customers (CustomerValidation.cs)
 //   src/Web/src/auth/password-cases.json   -> reset-password and change-password (PasswordRules.cs)
-//   src/Web/src/forms/name-cases.json      -> PUT /api/profile (NameRules.cs)
+//   src/Web/src/forms/name-cases.json      -> PUT /api/profile and PUT /api/settings/name (NameRules.cs)
 //
 // Node, not bash and jq like the other check scripts: the cases are JSON, Node reads them as
 // they are, and it runs on any machine that builds the front end. Plain fetch and node:assert,
@@ -21,6 +21,8 @@
 //   cmem@example.com   Member in Acme Corporation (the customer cases)
 //   rules@example.com  any tenant (the password cases change its password, and the name cases
 //                      its display name, and both put it back)
+//   cadmin@example.com Admin in Acme Corporation (the name cases rename the tenant, and put
+//                      its name back each time)
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,6 +30,7 @@ import { readFileSync } from "node:fs";
 const BASE = process.env.BASE ?? "http://localhost:5080";
 const PW = process.env.PW ?? "a-long-enough-password";
 const customerUser = process.env.CUSTOMER_USER ?? "cmem@example.com";
+const tenantUser = process.env.TENANT_USER ?? "cadmin@example.com";
 
 const read = (path) =>
   JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -239,6 +242,38 @@ for (const nameCase of nameCases.cases) {
     });
     assert.equal(back.status, 200, "putting the name back");
     assert.equal(result.body.displayName, expand(nameCase.stored));
+  });
+}
+
+// The same rule, for the tenant's name. A blank Settings form and a blank profile form must say
+// the same words.
+console.log("\nName rule (name-cases.json) against PUT /api/settings/name");
+const tenantAdmin = new Session();
+await tenantAdmin.signIn(tenantUser);
+const settings = await tenantAdmin.send("GET", "/api/settings/name");
+assert.equal(settings.status, 200, "reading the tenant's name");
+const originalTenantName = settings.body.name;
+
+for (const nameCase of nameCases.cases) {
+  await check(nameCase.case, async () => {
+    const result = await tenantAdmin.send("PUT", "/api/settings/name", {
+      name: expand(nameCase.name),
+      loadedName: originalTenantName,
+    });
+    if (nameCase.error !== undefined) {
+      assert.equal(result.status, 400, JSON.stringify(result.body));
+      assert.equal(result.body.errors.name[0], nameCase.error);
+      return;
+    }
+
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    // Put it back first, so a mismatch doesn't leave the tenant renamed.
+    const back = await tenantAdmin.send("PUT", "/api/settings/name", {
+      name: originalTenantName,
+      loadedName: result.body.name,
+    });
+    assert.equal(back.status, 200, "putting the name back");
+    assert.equal(result.body.name, expand(nameCase.stored));
   });
 }
 

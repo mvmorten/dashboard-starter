@@ -41,8 +41,9 @@ const PW = process.env.PW ?? "a-long-enough-password";
 const TENANT = process.env.TENANT ?? "Acme Corporation";
 
 // What each role may do, as the migrations grant it (0009_roles.sql, 0014_customer_permissions.sql,
-// 0017_audit_permission.sql). "No tenant" is an account that belongs to no tenant: no tenant, no
-// permissions, so it is the one caller that shows the 403 of a permission every role has.
+// 0017_audit_permission.sql, 0024_tenant_manage_permission.sql). "No tenant" is an account that
+// belongs to no tenant: no tenant, no permissions, so it is the one caller that shows the 403 of
+// a permission every role has.
 const roles = [
   {
     name: "Admin",
@@ -53,6 +54,7 @@ const roles = [
       "customers.view",
       "members.manage",
       "members.view",
+      "tenant.manage",
     ],
   },
   {

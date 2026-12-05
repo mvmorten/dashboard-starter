@@ -47,7 +47,12 @@ export function changeRows(changes: Changes | null): ChangeRow[] {
 
 // "Sam Rivera [added this customer]", for one entity's history.
 export function actionWords(entityType: string, action: string): string {
-  const thing = entityType === "Member" ? "member" : "customer";
+  const thing =
+    entityType === "Member"
+      ? "member"
+      : entityType === "Tenant"
+        ? "tenant"
+        : "customer";
   switch (action) {
     case "Created":
       return `added this ${thing}`;
@@ -62,9 +67,9 @@ export function actionWords(entityType: string, action: string): string {
   }
 }
 
-// One line for the audit page's list. A member's values (a role, a status, a display name) are shown; a customer's
-// changed fields are only named, because a note can be 2000 characters and the customer's own
-// history shows them in full.
+// One line for the audit page's list. A member's values (a role, a status, a display name) and
+// the tenant's (its name) are shown; a customer's changed fields are only named, because a note
+// can be 2000 characters and the customer's own history shows them in full.
 export function summary(
   entityType: string,
   action: string,
@@ -75,7 +80,7 @@ export function summary(
   }
 
   const rows = changeRows(changes);
-  if (entityType === "Member") {
+  if (entityType === "Member" || entityType === "Tenant") {
     return rows
       .map(
         (row) => `${row.label}: ${row.old ?? "none"} to ${row.new ?? "none"}`,

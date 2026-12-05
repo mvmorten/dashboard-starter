@@ -261,6 +261,26 @@ export const endpoints = [
     why: "BackgroundJobRuns is global: counts only, the same for every tenant.",
   },
 
+  // The tenant's settings (src/Api/Settings). Always the session's tenant: no id in the path.
+  {
+    route: "GET /api/settings/name",
+    needs: "tenant.manage",
+    request: () => ({ path: "/api/settings/name" }),
+    allowed: 200,
+    tenant: "list",
+  },
+  {
+    route: "PUT /api/settings/name",
+    needs: "tenant.manage",
+    // A loaded name that is nobody's: a 409 that changes nothing.
+    request: () => ({
+      path: "/api/settings/name",
+      body: { name: "Endpoint check", loadedName: "Not the name of any tenant" },
+    }),
+    allowed: 409,
+    tenant: "list",
+  },
+
   // Demo sandboxes and health.
   {
     route: "POST /api/demo/sandbox",

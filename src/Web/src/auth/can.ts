@@ -9,6 +9,7 @@ export const Permissions = {
   customersView: "customers.view",
   customersEdit: "customers.edit",
   auditView: "audit.view",
+  tenantManage: "tenant.manage",
 } as const;
 
 export type Permission = (typeof Permissions)[keyof typeof Permissions];

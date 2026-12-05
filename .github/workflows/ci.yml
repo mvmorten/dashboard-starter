@@ -988,6 +988,74 @@ jobs:
           [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.BackgroundJobRuns WHERE Succeeded = 1 AND JSON_VALUE(Summary, '\$.tenants') = 2 AND JSON_VALUE(Summary, '\$.users') = 5;")" = 1 ]
           if grep -q 'Demo cleanup failed' api-upgrade12.log; then echo "Cleanup failed."; exit 1; fi
 
+      # Migration 0024 adds tenant.manage to Admin, on a database the first half of step 16 made,
+      # with a demo sandbox open. The deploy migrates before the new code starts, so the old API
+      # must keep working on the new grant (it names no policy for it, so it never checks it).
+      # Then the new API, on the old sandbox: its Admin renames "Demo", its Read-only member of
+      # "Other Demo" can't, and signing out still gets the renamed sandbox cleaned up.
+      - name: Upgrade from step 16's first half (tenant.manage arrives)
+        env:
+          ConnectionStrings__Default: Server=127.0.0.1,1433;Database=UpgradeStep16;User Id=sa;Password=LocalDevOnly!ChangeMe1;Encrypt=True;TrustServerCertificate=True
+          DOTNET_ENVIRONMENT: Development
+          Demo__CleanupInterval: "00:00:02"
+          Auth__SessionCheckSeconds: "2"
+        run: |
+          sqlcmd="docker exec ${{ job.services.sqlserver.id }} /opt/mssql-tools18/bin/sqlcmd -S localhost -C -b -I -h -1 -W -d UpgradeStep16 -U sa -P LocalDevOnly!ChangeMe1"
+          wait_for() { for attempt in $(seq 1 60); do curl -sf "$1/api/health" -o /dev/null && return 0; sleep 1; done; return 1; }
+          granted() { $sqlcmd -Q "SET NOCOUNT ON; SELECT ISNULL(STRING_AGG(r.Name, ','), 'nobody') FROM dbo.RolePermissions AS rp JOIN dbo.Roles AS r ON r.Id = rp.RoleId WHERE rp.Permission = 'tenant.manage';"; }
+          step16a=3732193305f8ecb6f8bc41c3a90601df6732ba4c
+          git fetch --no-tags --depth 1 origin "$step16a"
+          git worktree add ../step16a "$step16a"
+          (cd ../step16a && dotnet build src/Api --configuration Release && \
+            dotnet run --no-build --configuration Release --project src/Db -- migrate && \
+            dotnet run --no-build --configuration Release --project src/Db -- seed)
+          (cd ../step16a && dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5100) > api-step16a.log 2>&1 &
+          wait_for http://localhost:5100
+          source .github/scripts/lib.sh
+          BASE=http://localhost:5100
+          expect "$(start_demo "$work/old")" 204
+          expect "$(status "$work/old" "$BASE/api/auth/me")" 200
+          old_demo=$(jq -r '.tenants[] | select(.name == "Demo") | .id' "$body")
+          old_other=$(jq -r '.tenants[] | select(.name == "Other Demo") | .id' "$body")
+          expect "$(granted)" nobody
+
+          dotnet run --no-build --configuration Release --project src/Db -- migrate
+          expect "$(granted)" Admin
+          echo "Run again, it changes nothing:"
+          dotnet run --no-build --configuration Release --project src/Db -- migrate
+          expect "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.RolePermissions WHERE Permission = 'tenant.manage';")" 1
+          echo "The first half's API on the new grant:"
+          sleep 3
+          expect "$(status "$work/old" "$BASE/api/auth/me")" 200
+          expect "$(jq -r '.permissions | index("tenant.manage") != null' "$body")" true
+          expect "$(post "$work/old" /api/customers '{"name":"Made by step 16a after the migration","status":"Active"}')" 201
+          if grep -q 'fail:' api-step16a.log; then cat api-step16a.log; exit 1; fi
+          pkill -f 'localhost:5100' || true
+
+          dotnet run --no-build --configuration Release --project src/Api -- --urls http://localhost:5101 > api-upgrade16.log 2>&1 &
+          pid=$!
+          wait_for http://localhost:5101 || { cat api-upgrade16.log; exit 1; }
+          BASE=http://localhost:5101
+          echo "The old sandbox, in this build: Admin in Demo renames it, Read-only in Other Demo can't"
+          expect "$(post "$work/old" /api/auth/switch-tenant "{\"tenantId\":$old_demo}")" 200
+          expect "$(status "$work/old" "$BASE/api/settings/name")" 200
+          expect "$(jq -r .name "$body")" Demo
+          expect "$(put "$work/old" /api/settings/name '{"name":"Demo, after the upgrade","loadedName":"Demo"}')" 200
+          expect "$(status "$work/old" "$BASE/api/audit?entityType=Tenant")" 200
+          expect "$(jq -r '[.total, .items[0].entityName, .items[0].changes.name.old] | join(",")' "$body")" "1,Demo, after the upgrade,Demo"
+          expect "$(post "$work/old" /api/auth/switch-tenant "{\"tenantId\":$old_other}")" 200
+          expect "$(put "$work/old" /api/settings/name '{"name":"Not allowed","loadedName":"Other Demo"}')" 403
+          expect "$($sqlcmd -Q "SET NOCOUNT ON; SELECT Name FROM dbo.Tenants WHERE Id = $old_other;")" "Other Demo"
+          echo "Signing out ends it, and cleanup removes the renamed sandbox"
+          expect "$(post "$work/old" /api/auth/sign-out)" 204
+          for attempt in $(seq 1 30); do
+            if [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.Tenants WHERE Id IN ($old_demo, $old_other);")" = 0 ]; then break; fi
+            sleep 1
+          done
+          kill $pid
+          [ "$($sqlcmd -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM dbo.Tenants WHERE Id IN ($old_demo, $old_other);")" = 0 ] || { cat api-upgrade16.log; exit 1; }
+          if grep -q 'Demo cleanup failed' api-upgrade16.log; then cat api-upgrade16.log; echo "Cleanup failed."; exit 1; fi
+
       # Data migrations on a tenant-owned table, on the database from the step 8 upgrade (it has
       # real tenants and a demo sandbox). Written the obvious way, a data step sees no rows (no tenant
       # in SESSION_CONTEXT) and quietly changes nothing; with "-- for-each-tenant" as its first

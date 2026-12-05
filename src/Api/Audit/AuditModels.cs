@@ -15,8 +15,8 @@ public sealed record AuditListResponse(IReadOnlyList<AuditEntryResponse> Items, 
 /// <param name="UserId">Who did it. Null when no person did (the Db runner).</param>
 /// <param name="UserName">Their display name as it is now, joined when the log is read. Null with <paramref name="UserId"/>.</param>
 /// <param name="EntityType">One of <see cref="AuditLog.EntityTypes"/>.</param>
-/// <param name="EntityId">The customer's id, or for a Member the member's user id.</param>
-/// <param name="EntityName">The customer's or member's name as it is now. Null if it can't be found.</param>
+/// <param name="EntityId">The customer's id; for a Member, the member's user id; for a Tenant, the tenant's id.</param>
+/// <param name="EntityName">The customer's, member's or tenant's name as it is now. Null if it can't be found.</param>
 /// <param name="EntityDeleted">A customer that is deleted now: link to its deleted page, not its form.</param>
 /// <param name="Action">Created, Updated, Deleted or Restored.</param>
 /// <param name="Changes">The fields that changed, by the API's field name. Null for Deleted and Restored.</param>

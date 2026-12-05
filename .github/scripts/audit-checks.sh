@@ -100,7 +100,7 @@ echo "1. Signed out: 401. audit.view is the Admin's only"
 expect "$(status "$work/none" "$BASE/api/audit")" 401
 expect "$(status "$work/none" "$BASE/api/customers/1/history")" 401
 expect "$(sign_in "$work/admin" cadmin@example.com $PW)" 200
-expect "$(json '.permissions | join(",")')" "audit.view,customers.edit,customers.view,members.manage,members.view"
+expect "$(json '.permissions | join(",")')" "audit.view,customers.edit,customers.view,members.manage,members.view,tenant.manage"
 acme=$(tenant_id "Acme Corporation")
 expect "$(sign_in "$work/mem" cmem@example.com $PW)" 200
 expect "$(json '.permissions | join(",")')" "customers.edit,customers.view,members.view"
@@ -415,5 +415,51 @@ expect "$(sql "SELECT DisplayName FROM dbo.Users WHERE Id = $ro_id;"),$(name_ent
 expect "$(rename "$work/ro" "Customer Reader" "$tag Reader")" 200
 expect "$(set_status "$work/admin" cro@example.com Active)" 200
 expect "$(sign_in "$work/ro" cro@example.com $PW)" 200
+
+echo "15. Renaming the tenant (PUT /api/settings/name): one Tenant entry, in that tenant only"
+# tenant_entries <tenant> -> that tenant's entries about itself.
+tenant_entries() { in_tenant "$1" "SELECT COUNT(*) FROM dbo.AuditLog WHERE EntityType = 'Tenant' AND EntityId = $1;"; }
+rename_tenant() { put "$1" /api/settings/name "$(jq -cn --arg name "$2" --arg loaded "$3" '{name: $name, loadedName: $loaded}')"; }
+tenant_row() { sql "SELECT CONCAT(Name, '|', UpdatedBy, '|', CONVERT(varchar(30), UpdatedAt, 126)) FROM dbo.Tenants WHERE Id = $1;"; }
+expect "$(status "$work/none" "$BASE/api/settings/name")" 401
+expect "$(status "$work/admin" "$BASE/api/settings/name")" 200
+expect "$(json .name)" "Acme Corporation"
+acme_before=$(tenant_entries "$acme")
+globex_before=$(tenant_entries "$globex")
+size=$(log_size)
+echo "    Member and Read-only: 403, nothing written"
+expect "$(status "$work/mem" "$BASE/api/settings/name")" 403
+expect "$(rename_tenant "$work/mem" "Not allowed" "Acme Corporation")" 403
+expect "$(rename_tenant "$work/ro" "Not allowed" "Acme Corporation")" 403
+expect "$(tenant_row "$acme" | cut -d'|' -f1),$(log_size)" "Acme Corporation,$size"
+echo "    The admin renames it: one entry, by them, about Acme, with only the name"
+expect "$(rename_tenant "$work/admin" "  Acme $tag  " "Acme Corporation")" 200
+expect "$(json .name)" "Acme $tag"
+expect "$(sql "SELECT CONCAT(Name, '|', UpdatedBy) FROM dbo.Tenants WHERE Id = $acme;")" "Acme $tag|$admin_id"
+expect "$(tenant_entries "$acme"),$(tenant_entries "$globex")" "$((acme_before + 1)),$globex_before"
+expect "$(in_tenant "$acme" "SELECT TOP (1) CONCAT(Action, '|', UserId, '|', Changes) FROM dbo.AuditLog WHERE EntityType = 'Tenant' ORDER BY Id DESC;")" \
+  "Updated|$admin_id|{\"name\":{\"old\":\"Acme Corporation\",\"new\":\"Acme $tag\"}}"
+echo "    The log lists it under the Tenant filter, by its new name; /me has the new name too"
+expect "$(list "$work/admin" /api/audit "entityType=Tenant")" 200
+expect "$(json .total),$(json '.items[0].entityId'),$(json '.items[0].entityName')" "$((acme_before + 1)),$acme,Acme $tag"
+expect "$(json '.items[0].changes.name.old'),$(json '.items[0].changes.name.new')" "Acme Corporation,Acme $tag"
+expect "$(status "$work/mem" "$BASE/api/auth/me")" 200
+expect "$(json --argjson id "$acme" '.tenants[] | select(.id == $id) | .name')" "Acme $tag"
+echo "    The same name, or the same once trimmed: 200, and nothing written (UpdatedAt included)"
+row=$(tenant_row "$acme")
+expect "$(rename_tenant "$work/admin" "Acme $tag" "Acme $tag")" 200
+expect "$(rename_tenant "$work/admin" " Acme $tag	" "Acme $tag")" 200
+expect "$(tenant_row "$acme"),$(tenant_entries "$acme")" "$row,$((acme_before + 1))"
+echo "    A name that changed since it was loaded: 409 with the current name, nothing written"
+expect "$(rename_tenant "$work/admin" "Someone else" "Acme Corporation")" 409
+expect "$(json .current.name),$(json '.rowVersion // "none"')" "Acme $tag,none"
+expect "$(tenant_row "$acme"),$(tenant_entries "$acme")" "$row,$((acme_before + 1))"
+echo "    A blank name: 400 with the rule's message, nothing written"
+expect "$(rename_tenant "$work/admin" "   " "Acme $tag")" 400
+expect "$(json '.errors.name[0]')" "Enter a name."
+expect "$(tenant_row "$acme")" "$row"
+echo "    Back to the old name: one more entry, so the other checks still find Acme Corporation"
+expect "$(rename_tenant "$work/admin" "Acme Corporation" "Acme $tag")" 200
+expect "$(tenant_entries "$acme"),$(tenant_entries "$globex")" "$((acme_before + 2)),$globex_before"
 
 echo "All audit checks passed."

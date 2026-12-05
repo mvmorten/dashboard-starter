@@ -8,6 +8,7 @@ import {
   DashboardIcon,
   HealthIcon,
   MembersIcon,
+  SettingsIcon,
 } from "./icons";
 
 interface SidebarProps {
@@ -68,6 +69,14 @@ export default function Sidebar({ onClose }: SidebarProps) {
               <NavLink to="/audit" className="nav-link" onClick={onClose}>
                 <AuditIcon />
                 Audit log
+              </NavLink>
+            </li>
+          )}
+          {can(Permissions.tenantManage) && (
+            <li>
+              <NavLink to="/settings" className="nav-link" onClick={onClose}>
+                <SettingsIcon />
+                Settings
               </NavLink>
             </li>
           )}
