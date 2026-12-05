@@ -126,8 +126,11 @@
   gap: 0 var(--space-2);
 }
 
+/* A name too long for its line breaks rather than widening the page on a phone. Not
+   "anywhere": that also lets a table squeeze the column down to a letter and split short
+   words ("Compan" / "y"). "break-word" only breaks a word that can't fit on a line of its own. */
 .audit-entity a {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .audit-kind {
