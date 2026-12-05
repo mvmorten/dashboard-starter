@@ -6,7 +6,7 @@ Clone it, rename it, and start on your actual product instead of rebuilding auth
 
 **Live demo:** [dashboard.mvmorten.com](https://dashboard.mvmorten.com). It's deployed from `main` on every merge, so it always shows the latest step. Click **Try the demo** on the sign-in page and you get your own private sandbox: an account and two tenants with sample members and customers, which nobody else can see. You're an Admin in "Demo", so everything there works for real, and Read-only in "Other Demo": switch between them at the top to see the same person with different permissions. A sandbox is deleted after 2 hours without use, 24 hours at most, or when you sign out.
 
-> **Status:** Just getting started. This project is being built in public, and every step is documented in a blog series. Expect the code to change quickly while the foundation takes shape.
+> **Status:** Version 1.0. Everything on the list in "What's included" is built, checked by CI on every pull request, and running on the live demo. The blog series that built it is finished, one post per step. Dependabot still opens updates, but the feature list is done: this is a starting point to fork and make your own, not a framework to wait on.
 
 ---
 
@@ -121,7 +121,7 @@ Who changed what, and when: one row in `AuditLog` (`sql/migrations/0016_audit_lo
 
 - **The app writes it, in plain sight.** The method that makes a change calls `AuditLog.WriteAsync` (`src/Db/Audit/AuditLog.cs`) right after it, on the same connection and in the same Dapper transaction: both commit or neither does. You can read the audit next to the write (`CustomerStore.UpdateAsync` is the one to copy), and the code already knows who the user is. CI proves the "neither": with entries made impossible to insert, every write endpoint fails and changes nothing.
 - **Why not triggers or temporal tables.** A trigger records every write, including ones made by hand in SSMS, but it does its work out of sight and has to be told who the user is through `SESSION_CONTEXT`. Temporal tables keep every past version of a row for free and answer "what did this look like on March 1st?", but they don't know who, and they keep every column. Reach for a trigger when several apps, or people with database access, write the same tables; reach for temporal tables when you need the row as of a date. The trade-off of doing it in the app: a change that doesn't go through the app's code (a data migration, a hand-run `UPDATE`) leaves no entry.
-- **What's audited:** Customers (create, change, delete, restore); Members' role and status changes, from the Members page and from the Db runner's `set-role` (which has no user, so those show as done by the system); a person changing their own display name on the profile page, as a `Member` entry in each tenant they're active in (see "Your profile"); and renaming the tenant on the Settings page, as a `Tenant` entry. Not yet: `create-user` adding or re-enabling a membership (that comes with invites). Sign-ins aren't here: that's a security log, with different volume and retention.
+- **What's audited:** Customers (create, change, delete, restore); Members' role and status changes, from the Members page and from the Db runner's `set-role` (which has no user, so those show as done by the system); a person changing their own display name on the profile page, as a `Member` entry in each tenant they're active in (see "Your profile"); and renaming the tenant on the Settings page, as a `Tenant` entry. Not audited: `create-user` adding or re-enabling a membership (invites would add that; they aren't built). Sign-ins aren't here: that's a security log, with different volume and retention.
 - **An allow-list of fields, per entity.** An entry records only the fields code names one by one (`CustomerAudit.cs`: name, email, phone, status, notes), never a copy of the row. A new column isn't logged until someone adds it, so a password hash, token or reset code can't end up in the log by accident.
 - **Only real changes.** An Updated entry lists the fields that changed, with the old and new value. A save that changes nothing writes nothing at all: no entry, and the row's `UpdatedAt` and `RowVersion` stay as they were, so "last changed" always matches the newest entry. A refused request (400, 403, 404, 409) writes nothing either.
 - **Names are joined when the log is read**, not copied into it: an entry stores the user's id, and shows their name as it is now. So after someone renames themselves, their older entries show the new name too; the name change's own entry is where the old one is kept.
@@ -638,9 +638,9 @@ It's a principle, loosely held: it guides the decision, it doesn't rule out good
 
 `src/Web/package.json` also has one `overrides` entry: it forces `minimatch` (the glob matcher inside ESLint and `typescript-eslint`) up to 11.0.4, because 10.x has a denial-of-service bug ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)) and those packages still ask for 10.x. It's dev tooling only, and lint was checked against it. Remove the override once ESLint and `typescript-eslint` depend on minimatch 11 themselves.
 
-## What it will include
+## What's included
 
-The goal is the 80% every dashboard app needs on day one:
+The 80% every dashboard app needs on day one:
 
 - [x] Solution layout: front end, API, and database projects in one repo
 - [x] Local dev environment with Docker Compose and seeded data
@@ -659,6 +659,8 @@ The goal is the 80% every dashboard app needs on day one:
 - [x] Automated tests for API and UI
 - [x] CI pipeline and a documented deployment path, with a live demo deployed on every merge
 
+Not included, on purpose: billing, a plugin system, a mobile app, and invites (adding a member by email). Each is a real need, and each depends on decisions a fork should make for itself. Invites are the first feature that would email an address someone typed in, so they need spam protection designed in from the start.
+
 ## How we work
 
 This repo uses [GitHub flow](https://docs.github.com/en/get-started/using-github/github-flow):
@@ -676,7 +678,7 @@ This repo uses [GitHub flow](https://docs.github.com/en/get-started/using-github
 
 Each milestone above gets its own post covering what was built, the tradeoffs, and what I'd do differently.
 
-**Every post gets a release.** When a post's pull requests are merged, `main` is tagged `v0.N` to match the post number, with a GitHub Release that links to the post and lists its PRs. Check out the tag to see exactly the code the post describes.
+**Every post gets a release.** When a post's pull requests are merged, `main` is tagged `v0.N` to match the post number, with a GitHub Release that links to the post and lists its PRs. Check out the tag to see exactly the code the post describes. The closing post, 17, is tagged `v1.0` instead of `v0.17`.
 
 | # | Post | Release | Status |
 | --- | --- | --- | --- |
@@ -695,7 +697,8 @@ Each milestone above gets its own post covering what was built, the tradeoffs, a
 | 13 | [The Dashboard Home](https://mvmorten.com/projects/dashboard-starter/dashboard-home) | [v0.13](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.13) | Published |
 | 14 | [Testing Against the Real Thing](https://mvmorten.com/projects/dashboard-starter/testing) | [v0.14](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.14) | Published |
 | 15 | [Before Real Users](https://mvmorten.com/projects/dashboard-starter/before-real-users) | [v0.15](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.15) | Published |
-| ... | More to come | | |
+| 16 | [Two Small Pages, and the Rules They Bent](https://mvmorten.com/projects/dashboard-starter/profile-and-settings) | [v0.16](https://github.com/mvmorten/dashboard-starter/releases/tag/v0.16) | Published |
+| 17 | [Mission Accomplished: Version 1.0](https://mvmorten.com/projects/dashboard-starter/version-1) | [v1.0](https://github.com/mvmorten/dashboard-starter/releases/tag/v1.0) | Published |
 
 ## Getting started
 

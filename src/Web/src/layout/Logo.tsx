@@ -1,7 +1,8 @@
-// Placeholder logo: a plain circle in the text color (black in light, white in dark).
+// The logo: a plain circle in the text color (black in light, white in dark).
 // Decorative: the brand text next to it carries the name. The same drawing is in
 // public/favicon.svg, which can't use currentColor, so it sets its own light and dark
-// colors. Replace both when the real logo exists.
+// colors. The circle is deliberate (#18, #19, #78 tried others). A fork replaces
+// both with its own mark.
 export default function Logo() {
   return (
     <svg
