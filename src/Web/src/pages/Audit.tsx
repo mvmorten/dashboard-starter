@@ -124,7 +124,7 @@ export default function Audit() {
       <h1>Audit log</h1>
       <p className="lead">
         Who changed what in {tenant?.name ?? "this tenant"}, newest first:
-        customers, and members&apos; roles and access.
+        customers, and members&apos; roles, access and names.
       </p>
 
       <div className="grid-toolbar">

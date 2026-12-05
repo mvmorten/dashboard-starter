@@ -87,6 +87,32 @@ public sealed class SqlConnectionFactory
     }
   }
 
+  /// <summary>
+  /// A connection with no tenant set, even inside a signed-in request, for the one piece of work
+  /// that writes into several tenants in one transaction: the audit entries of a display name
+  /// change (DashboardStarter.Db.Users.UserProfiles). It sets each tenant itself, not read-only,
+  /// and Row-Level Security checks every insert against the tenant set at that moment.
+  /// </summary>
+  /// <remarks>
+  /// Until something sets a tenant, it sees no tenant-owned rows at all, like the startup check.
+  /// Don't use it for anything that a request's tenant should limit: that's what
+  /// <see cref="OpenAsync"/> is for.
+  /// </remarks>
+  public async Task<SqlConnection> OpenWithoutTenantAsync(CancellationToken cancellationToken)
+  {
+    SqlConnection connection = new(_connectionString);
+    try
+    {
+      await connection.OpenAsync(cancellationToken);
+      return connection;
+    }
+    catch
+    {
+      await connection.DisposeAsync();
+      throw;
+    }
+  }
+
   private async Task SetTenantAsync(SqlConnection connection, CancellationToken cancellationToken)
   {
     HttpContext? httpContext = _httpContextAccessor.HttpContext;

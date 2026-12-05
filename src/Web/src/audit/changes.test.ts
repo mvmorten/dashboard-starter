@@ -62,6 +62,15 @@ describe("summary", () => {
     );
   });
 
+  test("a member's name change shows the old and new name", () => {
+    assert.equal(
+      summary("Member", "Updated", {
+        displayName: { old: "Sam Rivera", new: "Sam Rivera-Holt" },
+      }),
+      "Display name: Sam Rivera to Sam Rivera-Holt",
+    );
+  });
+
   test("the other actions are one word", () => {
     assert.equal(
       summary("Customer", "Created", { name: { old: null, new: "A" } }),

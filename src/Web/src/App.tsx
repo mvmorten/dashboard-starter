@@ -9,6 +9,7 @@ import ForgotPassword from "./pages/ForgotPassword";
 import Health from "./pages/Health";
 import Members from "./pages/Members";
 import NotFound from "./pages/NotFound";
+import Profile from "./pages/Profile";
 import ResetPassword from "./pages/ResetPassword";
 import SignIn from "./pages/SignIn";
 
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="/members" element={<Members />} />
         <Route path="/audit" element={<Audit />} />
         <Route path="/health" element={<Health />} />
+        <Route path="/profile" element={<Profile />} />
         <Route path="/change-password" element={<ChangePassword />} />
         <Route path="*" element={<NotFound />} />
       </Route>

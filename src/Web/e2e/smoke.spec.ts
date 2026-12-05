@@ -159,6 +159,37 @@ test("sign in, add and edit a customer, see it in the audit log and on the dashb
     ).toBeVisible();
   });
 
+  await test.step("change your name on the profile page, and see it at once", async () => {
+    const account = page.getByRole("button", { name: /^Account:/ });
+    await account.click();
+    await page.getByRole("button", { name: "Profile" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Profile", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("main").getByText(email, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Your tenants" })
+        .getByRole("listitem")
+        .filter({ hasText: tenant }),
+    ).toContainText("Admin");
+
+    // A new name, then the old one back, so the audit step above still finds "Local Admin"
+    // on the next run. The user menu shows each without a reload.
+    for (const displayName of [`Local Admin ${run}`, "Local Admin"]) {
+      await page.getByLabel("Display name").fill(displayName);
+      await page.getByRole("button", { name: "Save name" }).click();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Name saved." }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: `Account: ${displayName}` }),
+      ).toBeVisible();
+    }
+  });
+
   await test.step("sign out", async () => {
     await signOut(page);
     await page.goto("/customers");

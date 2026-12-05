@@ -1,0 +1,74 @@
+{
+  "about": [
+    "Test cases for the name rule (a display name, a tenant's name), run against both copies of it: nameRules.test.ts runs them against forms/nameRules.ts, and .github/scripts/rule-cases.mjs sends them to PUT /api/profile (NameRules.cs). If the two copies disagree on any case, one of them fails.",
+    "A case has either error (the exact message) or stored (what the API saves and sends back: trimmed).",
+    "A value is a string, or a list of parts joined together, where a part can be {\"repeat\": text, \"count\": n} for long values."
+  ],
+  "cases": [
+    {
+      "case": "an empty name",
+      "name": "",
+      "error": "Enter a name."
+    },
+    {
+      "case": "a name of only spaces",
+      "name": "   ",
+      "error": "Enter a name."
+    },
+    {
+      "case": "a name of only tabs and line breaks",
+      "name": "\t\r\n ",
+      "error": "Enter a name."
+    },
+    {
+      "case": "a name of only U+0085, which .NET trims and JavaScript's trim() doesn't",
+      "name": "\u0085",
+      "error": "Enter a name."
+    },
+    {
+      "case": "a name of only U+FEFF, which JavaScript's trim() removes and .NET keeps",
+      "name": "﻿",
+      "stored": "﻿"
+    },
+    {
+      "case": "201 characters",
+      "name": [{ "repeat": "a", "count": 201 }],
+      "error": "Use 200 characters or fewer."
+    },
+    {
+      "case": "201 characters once trimmed",
+      "name": [" ", { "repeat": "a", "count": 201 }, " "],
+      "error": "Use 200 characters or fewer."
+    },
+    {
+      "case": "exactly 200 characters",
+      "name": [{ "repeat": "a", "count": 200 }],
+      "stored": [{ "repeat": "a", "count": 200 }]
+    },
+    {
+      "case": "200 characters with spaces around them",
+      "name": ["  ", { "repeat": "a", "count": 200 }, "\t"],
+      "stored": [{ "repeat": "a", "count": 200 }]
+    },
+    {
+      "case": "an ordinary name, trimmed",
+      "name": "  Ada Okafor ",
+      "stored": "Ada Okafor"
+    },
+    {
+      "case": "spaces inside are kept",
+      "name": "Ada  Okafor",
+      "stored": "Ada  Okafor"
+    },
+    {
+      "case": "one character",
+      "name": "Q",
+      "stored": "Q"
+    },
+    {
+      "case": "letters outside Latin, and an emoji",
+      "name": "Søren Ørsted 李雷 🚲",
+      "stored": "Søren Ørsted 李雷 🚲"
+    }
+  ]
+}

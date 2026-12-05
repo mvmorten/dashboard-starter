@@ -63,6 +63,10 @@ newest() {
       (SELECT TOP (1) CONCAT(JSON_VALUE([value], '\$.old'), '>', JSON_VALUE([value], '\$.new')) FROM OPENJSON(Changes)) COLLATE DATABASE_DEFAULT)
     FROM dbo.AuditLog WHERE EntityType = '$1' AND EntityId = $2 ORDER BY Id DESC;"
 }
+# name_entries <tenant> <user id> -> that tenant's display name entries about this user.
+name_entries() {
+  in_tenant "$1" "SELECT COUNT(*) FROM dbo.AuditLog WHERE EntityType = 'Member' AND EntityId = $2 AND Changes LIKE '%\"displayName\"%';"
+}
 # The whole log's size, to show a refused request added nothing anywhere.
 log_size() { in_tenant "$acme" "SELECT COUNT(*) FROM dbo.AuditLog;"; }
 load_members() {
@@ -322,8 +326,10 @@ expect "$(json '.items[1].userName'),$(json '.items[1].changes.status.new')" "Cu
 expect "$(list "$work/admin" /api/audit "entityType=Customer" "userId=$mem_id" "page=2")" 200
 expect "$(json '[.items[].entityType] | unique | join(",")'),$(json .page)" "Customer,2"
 expect "$(json --argjson id "$live" '[.items[] | select(.entityId == $id) | .entityDeleted] | unique | join(",")')" "true"
+# The member never changed anyone's role. Their own name changes (section 14, on an earlier run)
+# are Member entries by them, so the count comes from the table, not a fixed 0.
 expect "$(list "$work/admin" /api/audit "entityType=Member" "userId=$mem_id")" 200
-expect "$(json .total)" 0
+expect "$(json .total)" "$(name_entries "$acme" "$mem_id")"
 echo "    An empty value is the same as leaving it out"
 expect "$(list "$work/admin" /api/audit "entityType=" "userId=")" 200
 [ "$(json .total)" -gt 30 ]
@@ -347,5 +353,67 @@ refused_sql "EXEC sp_set_session_context @key = N'TenantId', @value = $demo; EXE
 expect "$(log_size)" "$size"
 [ "$(sql "EXEC sp_set_session_context @key = N'TenantId', @value = $demo; SELECT COUNT(*) FROM dbo.AuditLog;")" -gt 0 ]
 expect "$(post "$work/demo" /api/auth/sign-out)" 204
+
+echo "14. A display name change (PUT /api/profile): one entry in each tenant the user is active in"
+# name_entries_everywhere <user id> -> the same, summed over every tenant in the database.
+name_entries_everywhere() {
+  local total=0 tenant
+  for tenant in $(sql "SELECT Id FROM dbo.Tenants;"); do
+    total=$((total + $(name_entries "$tenant" "$1")))
+  done
+  echo "$total"
+}
+rename() { put "$1" /api/profile "$(jq -cn --arg name "$2" --arg loaded "$3" '{displayName: $name, loadedDisplayName: $loaded}')"; }
+user_row() { sql "SELECT CONCAT(DisplayName, '|', UpdatedBy, '|', CONVERT(varchar(30), UpdatedAt, 126)) FROM dbo.Users WHERE Id = $1;"; }
+expect "$(status "$work/none" "$BASE/api/profile")" 401
+expect "$(status "$work/mem" "$BASE/api/profile")" 200
+expect "$(json .displayName),$(json .email)" "Customer Member,cmem@example.com"
+expect "$(json '[.tenants[] | "\(.name):\(.role)"] | join(",")')" "Acme Corporation:Member,Globex Industries:Member"
+acme_before=$(name_entries "$acme" "$mem_id")
+globex_before=$(name_entries "$globex" "$mem_id")
+everywhere_before=$(name_entries_everywhere "$mem_id")
+expect "$(rename "$work/mem" "  $tag Member  " "Customer Member")" 200
+expect "$(json .displayName)" "$tag Member"
+expect "$(sql "SELECT CONCAT(DisplayName, '|', UpdatedBy) FROM dbo.Users WHERE Id = $mem_id;")" "$tag Member|$mem_id"
+echo "    Acme and Globex get one entry each, by the user, about the user, with only the name"
+expect "$(name_entries "$acme" "$mem_id"),$(name_entries "$globex" "$mem_id")" "$((acme_before + 1)),$((globex_before + 1))"
+expect "$(name_entries_everywhere "$mem_id")" "$((everywhere_before + 2))"
+for tenant in "$acme" "$globex"; do
+  expect "$(in_tenant "$tenant" "SELECT TOP (1) CONCAT(Action, '|', UserId, '|', Changes) FROM dbo.AuditLog WHERE EntityType = 'Member' AND EntityId = $mem_id ORDER BY Id DESC;")" \
+    "Updated|$mem_id|{\"displayName\":{\"old\":\"Customer Member\",\"new\":\"$tag Member\"}}"
+done
+echo "    Acme's admin sees it, under the new name, and not Globex's entry"
+expect "$(list "$work/admin" /api/audit "entityType=Member" "userId=$mem_id")" 200
+expect "$(json .total),$(json '.items[0].entityName'),$(json '.items[0].userName')" "$((acme_before + 1)),$tag Member,$tag Member"
+expect "$(json '.items[0].changes.displayName.old'),$(json '.items[0].changes.displayName.new')" "Customer Member,$tag Member"
+expect "$(status "$work/admin" "$BASE/api/members")" 200
+expect "$(json --argjson id "$mem_id" '.members[] | select(.userId == $id) | .displayName')" "$tag Member"
+echo "    The same name, or the same once trimmed: 200, and nothing written (UpdatedAt included)"
+row=$(user_row "$mem_id")
+expect "$(rename "$work/mem" "$tag Member" "$tag Member")" 200
+expect "$(rename "$work/mem" " $tag Member	" "$tag Member")" 200
+expect "$(user_row "$mem_id"),$(name_entries_everywhere "$mem_id")" "$row,$((everywhere_before + 2))"
+echo "    A name that changed since it was loaded: 409 with the current profile, nothing written"
+expect "$(rename "$work/mem" "Someone else" "Customer Member")" 409
+expect "$(json .current.displayName),$(json .current.email)" "$tag Member,cmem@example.com"
+expect "$(user_row "$mem_id"),$(name_entries_everywhere "$mem_id")" "$row,$((everywhere_before + 2))"
+echo "    A blank name: 400 with the rule's message, nothing written"
+expect "$(rename "$work/mem" "   " "$tag Member")" 400
+expect "$(json '.errors.displayName[0]')" "Enter a name."
+expect "$(user_row "$mem_id")" "$row"
+echo "    Back to the old name: one more entry in each, so the checks above still hold on a rerun"
+expect "$(rename "$work/mem" "Customer Member" "$tag Member")" 200
+expect "$(name_entries_everywhere "$mem_id")" "$((everywhere_before + 4))"
+echo "    A disabled membership gets no entry; with none active, the name still saves"
+expect "$(set_status "$work/admin" cro@example.com Disabled)" 200
+expect "$(sign_in "$work/ro" cro@example.com $PW)" 200
+expect "$(status "$work/ro" "$BASE/api/profile")" 200
+expect "$(json '.tenants | length')" 0
+ro_before=$(name_entries_everywhere "$ro_id")
+expect "$(rename "$work/ro" "$tag Reader" "Customer Reader")" 200
+expect "$(sql "SELECT DisplayName FROM dbo.Users WHERE Id = $ro_id;"),$(name_entries_everywhere "$ro_id")" "$tag Reader,$ro_before"
+expect "$(rename "$work/ro" "Customer Reader" "$tag Reader")" 200
+expect "$(set_status "$work/admin" cro@example.com Active)" 200
+expect "$(sign_in "$work/ro" cro@example.com $PW)" 200
 
 echo "All audit checks passed."
