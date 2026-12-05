@@ -64,7 +64,8 @@ public sealed class AuditStore
 
     // The customer join has no DeletedAt filter, on purpose: the log names deleted customers
     // too, and says they're deleted. The member join is by user id; whether that user is still
-    // a member of this tenant doesn't matter for showing their name.
+    // a member of this tenant doesn't matter for showing their name. A tenant's entries are
+    // about the tenant itself, so its join also checks the entry's own tenant.
     string sql = $"""
       SELECT COUNT(*)
       FROM dbo.AuditLog AS a
@@ -77,7 +78,11 @@ public sealed class AuditStore
         u.DisplayName AS UserName,
         a.EntityType,
         a.EntityId,
-        CASE a.EntityType WHEN '{AuditLog.Customer}' THEN c.Name WHEN '{AuditLog.Member}' THEN m.DisplayName END AS EntityName,
+        CASE a.EntityType
+          WHEN '{AuditLog.Customer}' THEN c.Name
+          WHEN '{AuditLog.Member}' THEN m.DisplayName
+          WHEN '{AuditLog.Tenant}' THEN t.Name
+        END AS EntityName,
         CAST(CASE WHEN c.DeletedAt IS NOT NULL THEN 1 ELSE 0 END AS bit) AS EntityDeleted,
         a.Action,
         a.Changes
@@ -85,6 +90,7 @@ public sealed class AuditStore
       LEFT JOIN dbo.Users AS u ON u.Id = a.UserId
       LEFT JOIN dbo.Customers AS c ON a.EntityType = '{AuditLog.Customer}' AND c.Id = a.EntityId AND c.TenantId = a.TenantId
       LEFT JOIN dbo.Users AS m ON a.EntityType = '{AuditLog.Member}' AND m.Id = a.EntityId
+      LEFT JOIN dbo.Tenants AS t ON a.EntityType = '{AuditLog.Tenant}' AND t.Id = a.EntityId AND t.Id = a.TenantId
       {where}
       ORDER BY a.Id DESC
       OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;

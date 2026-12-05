@@ -40,6 +40,7 @@ describe("actionWords", () => {
     assert.equal(actionWords("Customer", "Created"), "added this customer");
     assert.equal(actionWords("Customer", "Restored"), "restored this customer");
     assert.equal(actionWords("Member", "Updated"), "changed this member");
+    assert.equal(actionWords("Tenant", "Updated"), "changed this tenant");
   });
 });
 
@@ -68,6 +69,15 @@ describe("summary", () => {
         displayName: { old: "Sam Rivera", new: "Sam Rivera-Holt" },
       }),
       "Display name: Sam Rivera to Sam Rivera-Holt",
+    );
+  });
+
+  test("a tenant's rename shows the old and new name", () => {
+    assert.equal(
+      summary("Tenant", "Updated", {
+        name: { old: "Acme Corporation", new: "Acme Ltd" },
+      }),
+      "Name: Acme Corporation to Acme Ltd",
     );
   });
 

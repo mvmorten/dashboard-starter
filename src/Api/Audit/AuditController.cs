@@ -34,7 +34,7 @@ public sealed class AuditController : ControllerBase
 
   /// <summary>
   /// One page (25) of the log.
-  /// <paramref name="entityType"/>: Customer or Member; none for both.
+  /// <paramref name="entityType"/>: Customer, Member or Tenant; none for all.
   /// <paramref name="userId"/>: only what this user did; none for everyone.
   /// </summary>
   /// <remarks>

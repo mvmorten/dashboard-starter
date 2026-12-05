@@ -34,9 +34,10 @@ public static class AuditLog
 {
   public const string Customer = "Customer";
   public const string Member = "Member";
+  public const string Tenant = "Tenant";
 
   /// <summary>Every audited entity. The audit page's filter accepts these and nothing else.</summary>
-  public static IReadOnlyList<string> EntityTypes { get; } = [Customer, Member];
+  public static IReadOnlyList<string> EntityTypes { get; } = [Customer, Member, Tenant];
 
   public const string Created = "Created";
   public const string Updated = "Updated";
@@ -45,7 +46,7 @@ public static class AuditLog
 
   /// <summary>Adds one entry. When it happened is the database's clock (the column's default).</summary>
   /// <param name="userId">Who did it: the signed-in user, never a value from the request. Null when no person did (the Db runner).</param>
-  /// <param name="entityId">The entity's id. For a Member, the member's user id.</param>
+  /// <param name="entityId">The entity's id. For a Member, the member's user id; for a Tenant, the tenant's own id.</param>
   /// <param name="changes">The changed fields, or null when the action says it all (Deleted, Restored).</param>
   public static async Task WriteAsync(
     SqlConnection connection,

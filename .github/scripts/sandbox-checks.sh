@@ -96,7 +96,7 @@ a_demo=$(tenant_id Demo)
 a_other=$(tenant_id "Other Demo")
 expect "$(json .currentTenantId)" "$a_demo"
 expect "$(json .role)" Admin
-expect "$(json '.permissions | join(",")')" "audit.view,customers.edit,customers.view,members.manage,members.view"
+expect "$(json '.permissions | join(",")')" "audit.view,customers.edit,customers.view,members.manage,members.view,tenant.manage"
 # Exactly these rows, all IsDemo, none with a password, all expiring together.
 sql "SELECT u.Email, u.IsDemo, CASE WHEN u.PasswordHash IS NULL THEN 'none' ELSE 'set' END, t.Name, t.IsDemo, r.Name, tu.Status
   FROM dbo.TenantUsers AS tu
@@ -188,8 +188,14 @@ expect "$(member "Priya Shah" .roleName)" Member
 expect "$(member "Jordan Blake" .status)" Disabled
 expect "$(status "$work/b" -G --data-urlencode "search=$a_customer_name" "$BASE/api/customers")" 200
 expect "$(json .total)" 1
+echo "   And the tenant's name (tenant.manage): renamed, with its audit entry. Cleanup finds"
+echo "   sandboxes by IsDemo, never by name, so section 6 removes this one all the same"
+expect "$(put "$work/a" /api/settings/name '{"name":"Demo, renamed","loadedName":"Demo"}')" 200
+expect "$(json .name)" "Demo, renamed"
+expect "$(audit_in "$a_demo")" 11
+expect "$(sql "SELECT Name FROM dbo.Tenants WHERE Id = $b_demo;")" Demo
 
-echo "4. In Other Demo the visitor is Read-only: no member or customer changes"
+echo "4. In Other Demo the visitor is Read-only: no member, customer or tenant changes"
 expect "$(post "$work/a" /api/auth/switch-tenant "{\"tenantId\":$a_other}")" 200
 expect "$(json .role)" Read-only
 expect "$(json '.permissions | join(",")')" "customers.view,members.view"
@@ -198,6 +204,9 @@ expect "$(json .title)" "You don't have access to this"
 expect "$(status "$work/a" "$BASE/api/customers")" 200
 expect "$(json .total),$(json '.items[0].name')" "27,Ada Okafor"
 expect "$(post "$work/a" /api/customers '{"name":"Not allowed","status":"Active"}')" 403
+expect "$(status "$work/a" "$BASE/api/settings/name")" 403
+expect "$(put "$work/a" /api/settings/name '{"name":"Not allowed","loadedName":"Other Demo"}')" 403
+expect "$(sql "SELECT Name FROM dbo.Tenants WHERE Id = $a_other;")" "Other Demo"
 
 echo "5. The Db runner won't give a demo account a password or a role"
 if echo 'a-long-enough-password' | $DB set-password --email "$a_email" --password-stdin 2> "$work/refused.txt"; then

@@ -206,6 +206,9 @@ const lists = {
     assert.ok(!ids.includes(a.live.id) && !ids.includes(a.deleted.id), "A's entries are in B's log.");
     const about = await allPages("/api/audit?entityType=Member");
     assert.ok(!about.some((entry) => entry.entityId === a.member.userId), "Entries about A's member are in B's log.");
+
+    const tenants = await allPages("/api/audit?entityType=Tenant");
+    assert.ok(!tenants.some((entry) => entry.entityId !== tenantId(B)), "Entries about another tenant are in B's log.");
   },
   "GET /api/dashboard/customers": async () => {
     const now = await numbersOfB();
@@ -228,6 +231,26 @@ const lists = {
       "A's customers are in B's recent activity.",
     );
   },
+  "GET /api/settings/name": async () => {
+    const { name } = await ok("GET", "/api/settings/name");
+    assert.equal(name, B, "B's settings show another tenant's name.");
+  },
+  "PUT /api/settings/name": async () => {
+    // The tenant comes from the session. One named in the body is ignored, not obeyed: B is
+    // renamed, A isn't, and B gets its name back.
+    const renamed = await ok("PUT", "/api/settings/name", {
+      name: `${B} ${tag}`,
+      loadedName: B,
+      tenantId: tenantId(A),
+    });
+    assert.equal(renamed.name, `${B} ${tag}`);
+    const names = (await ok("GET", "/api/auth/me")).tenants.map((tenant) => tenant.name).sort();
+    assert.deepEqual(names, [A, `${B} ${tag}`].sort(), "The rename reached another tenant.");
+    await ok("PUT", "/api/settings/name", { name: B, loadedName: `${B} ${tag}` });
+    // B's tenant entries are about B, and none is about A.
+    const entries = await allPages("/api/audit?entityType=Tenant");
+    assert.ok(entries.length >= 2 && entries.every((entry) => entry.entityId === tenantId(B)));
+  },
 };
 
 console.log(`\nLists and numbers: nothing of ${A}'s is in what ${B} gets`);
@@ -249,9 +272,10 @@ await check("no check here is for a row that's gone", () => {
 });
 
 console.log(`\nBack in ${A}: nothing changed`);
-await check("the customers, the member and the history are as they were", async () => {
-  await session.switchTo(A);
+await check("the customers, the member, the history and the name are as they were", async () => {
+  const back = await session.switchTo(A);
   assert.deepEqual(await readA(), stateOfA);
+  assert.ok(back.tenants.some((tenant) => tenant.name === A), `${A} has another name.`);
 });
 
 finish("isolation");

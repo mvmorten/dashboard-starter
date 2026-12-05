@@ -57,7 +57,7 @@ expect "$(get "$work/none" 1)" 401
 
 echo "2. Each role's permissions in /me"
 expect "$(sign_in "$work/admin" cadmin@example.com $PW)" 200
-expect "$(json '.permissions | join(",")')" "audit.view,customers.edit,customers.view,members.manage,members.view"
+expect "$(json '.permissions | join(",")')" "audit.view,customers.edit,customers.view,members.manage,members.view,tenant.manage"
 expect "$(sign_in "$work/mem" cmem@example.com $PW)" 200
 expect "$(json '.permissions | join(",")')" "customers.edit,customers.view,members.view"
 acme=$(tenant_id "Acme Corporation")
