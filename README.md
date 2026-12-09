@@ -756,6 +756,8 @@ A password is 12 to 128 characters and can't be the account's own email; there a
 
 **Using VS Code?** The repo includes launch configurations (Run and Debug, or F5): `API`, `Db: migrate`, `Db: seed`, `Web (Chrome)`, and `API + Web` for the whole app. They do the same as the commands above, with the debugger attached. You still start SQL Server with `docker compose up -d --wait` and run `npm install` in `src/Web` once. The .NET configurations need the C# extension (`ms-dotnettools.csharp`); VS Code offers to install it.
 
+**Debugger stops on `TaskCanceledException`?** That's a request the browser gave up on, such as a health check when you leave the page: the API passes the request's cancellation token to every query, so the query stops and `UnhandledExceptionMiddleware` logs it as an abandoned request. Nothing is wrong. The debugger stops because the exception leaves your code before the middleware catches it. Press Continue, or untick **User-Unhandled Exceptions** in the Breakpoints panel of Run and Debug (it appears while the API is being debugged).
+
 **Changed the password in `.env`?** The API and the Db runner use the password from `.env.example` by default. If you change it, set your connection string as an environment variable in the terminal you run them from.
 
 Bash or zsh (macOS, Linux, Git Bash):
@@ -776,7 +778,7 @@ For the API you can use a user secret instead: `dotnet user-secrets set "Connect
 
 **Already have a SQL Server?** Set `ConnectionStrings__Default` to point at it and skip Docker. That works, but Docker is the supported path. If something else already uses port 1433, change the port on the left of `"1433:1433"` in `docker-compose.yml` and in your connection string.
 
-**On an Apple Silicon Mac?** SQL Server's container image is built for Intel, so turn on "Use Rosetta for x86_64/amd64 emulation" in Docker Desktop's settings before starting it. It runs a little slower than native, which doesn't matter for development.
+**On an Apple Silicon Mac?** SQL Server's container image is built for Intel, so turn on "Use Rosetta for x86_64/amd64 emulation" in Docker Desktop's settings before starting it. It runs a little slower than native, which doesn't matter for development. If a new terminal says `docker: command not found` after installing Docker Desktop, it hasn't put its command line tools on your PATH: choose **System** under Settings > Advanced, or add `/Applications/Docker.app/Contents/Resources/bin` to your PATH.
 
 **Docker Desktop licensing:** free for personal use, education, and small businesses. Larger companies need a paid subscription, so check before installing it on a work machine.
 
